@@ -10,8 +10,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,6 +30,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -74,6 +78,7 @@ import com.example.ui.theme.DocVaultTheme
 import com.example.viewmodel.MainViewModel
 
 private const val ROUTE_HOME = "home"
+private const val ROUTE_EXTERNAL_LOADING = "external_loading"
 private const val ROUTE_VIEWER = "viewer/{docId}"
 private const val ROUTE_SETTINGS = "settings"
 
@@ -132,7 +137,7 @@ private fun DocVaultApp(
     startedFromExternalOpen: Boolean = false
 ) {
     val uiState by viewModel.homeUiState.collectAsStateWithLifecycle()
-    val externalDoc by viewModel.openExternalDoc.collectAsStateWithLifecycle()
+    val externalRequest by viewModel.openExternalDoc.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
@@ -140,6 +145,7 @@ private fun DocVaultApp(
     val currentRoute = currentBackStackEntry?.destination?.route
     val snackbarHostState = remember { SnackbarHostState() }
     var showAppOpenLoading by rememberSaveable { mutableStateOf(!startedFromExternalOpen) }
+    var closeAppOnViewerBack by rememberSaveable { mutableStateOf(startedFromExternalOpen) }
 
     val systemDark = isSystemInDarkTheme()
     val isDarkTheme = when (uiState.settings.themeMode) {
@@ -193,14 +199,28 @@ private fun DocVaultApp(
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.externalOpenFailed.collect {
+            if (navController.currentBackStackEntry?.destination?.route == ROUTE_EXTERNAL_LOADING) {
+                Toast.makeText(context, "Unable to open this document", Toast.LENGTH_SHORT).show()
+                activity?.finish()
+            }
+        }
+    }
+
     // Navigate directly if an external VIEW intent opened a file (even if its Home pill is hidden)
-    LaunchedEffect(externalDoc) {
-        val doc = externalDoc ?: return@LaunchedEffect
+    LaunchedEffect(externalRequest) {
+        val request = externalRequest ?: return@LaunchedEffect
+        val doc = request.document
         showAppOpenLoading = false
+        closeAppOnViewerBack = request.closeAppOnBack
         viewModel.recordDocumentOpened(doc)
         val encodedId = Uri.encode(doc.id)
         viewModel.consumeExternalDocNavigation(doc)
         navController.navigate("viewer/$encodedId") {
+            if (request.closeAppOnBack) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
             launchSingleTop = true
         }
     }
@@ -330,9 +350,11 @@ private fun DocVaultApp(
         Box(modifier = Modifier.fillMaxSize()) {
             NavHost(
                 navController = navController,
-                startDestination = ROUTE_HOME,
+                startDestination = if (startedFromExternalOpen) ROUTE_EXTERNAL_LOADING else ROUTE_HOME,
                 enterTransition = {
-                    if (animationsEnabled) {
+                    if (!animationsEnabled || initialState.destination.route == ROUTE_EXTERNAL_LOADING) {
+                        EnterTransition.None
+                    } else {
                         slideInHorizontally(
                             initialOffsetX = { (it * 0.24f).toInt() },
                             animationSpec = tween(AppMotionPolicy.WINDOW_DURATION_MS, easing = AppMotionPolicy.SmoothEasing)
@@ -340,18 +362,16 @@ private fun DocVaultApp(
                             initialScale = 0.95f,
                             animationSpec = tween(AppMotionPolicy.WINDOW_DURATION_MS, easing = AppMotionPolicy.SmoothEasing)
                         )
-                    } else {
-                        EnterTransition.None
                     }
                 },
                 exitTransition = {
-                    if (animationsEnabled) {
+                    if (!animationsEnabled || initialState.destination.route == ROUTE_EXTERNAL_LOADING) {
+                        ExitTransition.None
+                    } else {
                         slideOutHorizontally(
                             targetOffsetX = { -(it * 0.14f).toInt() },
                             animationSpec = tween(AppMotionPolicy.WINDOW_DURATION_MS, easing = AppMotionPolicy.SmoothEasing)
                         ) + fadeOut(tween(220, easing = AppMotionPolicy.SmoothEasing), targetAlpha = 0.72f)
-                    } else {
-                        ExitTransition.None
                     }
                 },
                 popEnterTransition = {
@@ -378,6 +398,18 @@ private fun DocVaultApp(
                     }
                 }
             ) {
+                composable(ROUTE_EXTERNAL_LOADING) {
+                    BackHandler {
+                        viewModel.clearExternalDoc()
+                        activity?.finish()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    )
+                }
+
                 composable(ROUTE_HOME) {
                     HomeScreen(
                         uiState = uiState,
@@ -392,6 +424,7 @@ private fun DocVaultApp(
                             navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
                         },
                         onOpenDocument = { doc ->
+                            closeAppOnViewerBack = false
                             viewModel.recordDocumentOpened(doc)
                             val encodedId = Uri.encode(doc.id)
                             navController.navigate("viewer/$encodedId") {
@@ -423,7 +456,11 @@ private fun DocVaultApp(
                     if (document == null) {
                         LaunchedEffect(docId) {
                             viewModel.clearExternalDoc()
-                            navController.popBackStack()
+                            if (closeAppOnViewerBack) {
+                                activity?.finish()
+                            } else {
+                                navController.popBackStack()
+                            }
                         }
                     } else {
                         DocumentViewerScreen(
@@ -432,7 +469,11 @@ private fun DocVaultApp(
                             isDarkTheme = isDarkTheme,
                             onBack = {
                                 viewModel.clearExternalDoc()
-                                navController.popBackStack()
+                                if (closeAppOnViewerBack) {
+                                    activity?.finish()
+                                } else {
+                                    navController.popBackStack()
+                                }
                             },
                             onRenameDocument = { doc, newName, onRenamed ->
                                 viewModel.renameDocument(doc, newName, onRenamed)

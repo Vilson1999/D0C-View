@@ -365,7 +365,7 @@ fun DocumentViewerScreen(
         )
     }
 
-    val topBarReserve = if (usePillTopBar) 62.6.dp else 43.dp
+    val topBarReserve = if (usePillTopBar) 65.1.dp else 43.dp
     val navBarReserve = 0.dp
 
     Scaffold(
@@ -814,7 +814,7 @@ fun DocumentViewerScreen(
                             topBarRowContent(
                                 Modifier
                                     .fillMaxWidth()
-                                    .height(50.6.dp)
+                                    .height(53.1.dp)
                                     .padding(
                                         start = 14.dp,
                                         end = if (materialIconsEnabled) 10.dp else 6.dp

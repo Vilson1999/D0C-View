@@ -934,7 +934,7 @@ private fun HomeTopBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (usePillTopBar) 60.dp else 52.8.dp)
+                    .height(if (usePillTopBar) 62.8.dp else 52.8.dp)
                     .padding(horizontal = 12.dp, vertical = 2.4.dp)
                     .onGloballyPositioned { onSearchBarBoundsChange(it.boundsInRoot()) }
             ) {
@@ -947,7 +947,7 @@ private fun HomeTopBar(
                     closeTestTag = "topbar_search_close_button",
                     shape = if (usePillTopBar) CircleShape else RoundedCornerShape(14.dp),
                     accentColor = accentColor,
-                    height = if (usePillTopBar) 55.2.dp else 48.dp
+                    height = if (usePillTopBar) 58.dp else 48.dp
                 )
             }
         } else {
@@ -1097,7 +1097,7 @@ private fun HomeTopBar(
                         rowContent(
                             Modifier
                                 .fillMaxWidth()
-                                .height(48.3.dp)
+                                .height(50.7.dp)
                                 .padding(
                                     start = 12.dp,
                                     end = if (materialIconsEnabled) 10.dp else 8.dp
@@ -1219,7 +1219,7 @@ private fun SelectionTopBar(
                     rowContent(
                         Modifier
                             .fillMaxWidth()
-                            .height(50.6.dp)
+                            .height(53.1.dp)
                             .padding(horizontal = 8.dp)
                     )
                 }

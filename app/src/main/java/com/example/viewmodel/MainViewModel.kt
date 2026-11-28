@@ -36,6 +36,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
+data class ExternalOpenRequest(
+    val document: DocumentItem,
+    val closeAppOnBack: Boolean
+)
+
 data class HomeUiState(
     val isScanning: Boolean = false,
     val isAccessGrantScanning: Boolean = false,
@@ -167,8 +172,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _writePermissionRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val writePermissionRequired = _writePermissionRequired.asSharedFlow()
 
-    private val _openExternalDoc = MutableStateFlow<DocumentItem?>(null)
-    val openExternalDoc: StateFlow<DocumentItem?> = _openExternalDoc.asStateFlow()
+    private val _openExternalDoc = MutableStateFlow<ExternalOpenRequest?>(null)
+    val openExternalDoc: StateFlow<ExternalOpenRequest?> = _openExternalDoc.asStateFlow()
+
+    private val _externalOpenFailed = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val externalOpenFailed = _externalOpenFailed.asSharedFlow()
 
     val settingsFlow: StateFlow<AppSettings> = settingsRepo.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -737,7 +745,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             resolvedId = renamedIdAliases[resolvedId] ?: break
         }
         return _rawDocuments.value.firstOrNull { it.id == resolvedId }
-            ?: _openExternalDoc.value?.takeIf { it.id == resolvedId }
+            ?: _openExternalDoc.value?.document?.takeIf { it.id == resolvedId }
             ?: activeViewingExternalDoc?.takeIf { it.id == resolvedId }
             ?: externalDocsById[resolvedId]
     }
@@ -751,8 +759,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (it.id == doc.id) updated else it
                     }
                     _rawDocuments.value = nextList
-                    if (_openExternalDoc.value?.id == doc.id) {
-                        _openExternalDoc.value = updated
+                    val currentExternal = _openExternalDoc.value
+                    if (currentExternal?.document?.id == doc.id) {
+                        _openExternalDoc.value = currentExternal.copy(document = updated)
                     }
                     if (activeViewingExternalDoc?.id == doc.id) {
                         activeViewingExternalDoc = updated
@@ -851,7 +860,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Even if hidden from Home (pill hidden or non-.txt text file), open the document directly
                     externalDocsById[resolved.id] = resolved
                     activeViewingExternalDoc = resolved
-                    _openExternalDoc.value = resolved
+                    _openExternalDoc.value = ExternalOpenRequest(resolved, closeAppOnBack = false)
                 }
             }
             scanDocuments(forceRestart = true)
@@ -866,9 +875,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (resolved != null) {
                 externalDocsById[resolved.id] = resolved
                 activeViewingExternalDoc = resolved
-                _openExternalDoc.value = resolved
+                _openExternalDoc.value = ExternalOpenRequest(resolved, closeAppOnBack = true)
             } else {
                 _messages.tryEmit("Unable to open this document")
+                _externalOpenFailed.tryEmit(Unit)
             }
         }
     }
@@ -876,7 +886,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun consumeExternalDocNavigation(doc: DocumentItem) {
         externalDocsById[doc.id] = doc
         activeViewingExternalDoc = doc
-        if (_openExternalDoc.value?.id == doc.id) {
+        if (_openExternalDoc.value?.document?.id == doc.id) {
             _openExternalDoc.value = null
         }
     }
