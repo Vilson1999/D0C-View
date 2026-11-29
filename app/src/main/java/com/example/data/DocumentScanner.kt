@@ -1,13 +1,16 @@
 package com.example.data
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.example.model.AppSettings
 import com.example.model.DocType
@@ -36,13 +39,31 @@ data class DocumentStoragePermissions(
 class DocumentScanner(private val context: Context) {
 
     fun getStoragePermissions(): DocumentStoragePermissions {
-        val hasPersistedSaf = runCatching {
-            context.contentResolver.persistedUriPermissions.isNotEmpty()
-        }.getOrDefault(false)
-        return DocumentStoragePermissions(
-            hasReadPermission = true,
-            hasWritePermission = hasPersistedSaf
-        )
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val isAllFilesGranted = runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+            DocumentStoragePermissions(
+                hasReadPermission = isAllFilesGranted,
+                hasWritePermission = isAllFilesGranted
+            )
+        } else {
+            val hasRead = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasWritePerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasWrite = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                hasWritePerm && runCatching { Environment.isExternalStorageLegacy() }.getOrDefault(true)
+            } else {
+                hasWritePerm
+            }
+            DocumentStoragePermissions(
+                hasReadPermission = hasRead,
+                hasWritePermission = hasWrite
+            )
+        }
     }
 
     fun hasWritePermission(): Boolean = getStoragePermissions().hasWritePermission
@@ -475,14 +496,14 @@ class DocumentScanner(private val context: Context) {
                     require(oldFile.exists()) { "File no longer exists" }
                     val isAppPrivate = oldFile.absolutePath.startsWith(context.filesDir.absolutePath) ||
                         oldFile.absolutePath.startsWith(context.cacheDir.absolutePath)
-                    if (!isAppPrivate && !oldFile.canWrite()) {
-                        error("Link the parent folder in Settings to rename this file")
+                    if (!isAppPrivate && (!hasWritePermission() || !oldFile.canWrite())) {
+                        error("Storage write permission required to rename this file")
                     }
                     val parentDir = oldFile.parentFile ?: error("Invalid parent folder")
                     val newFile = File(parentDir, finalName)
                     require(!newFile.exists()) { "A file named \"$finalName\" already exists" }
                     val renamed = oldFile.renameTo(newFile)
-                    require(renamed) { "Could not rename file; link its folder via Add Folder" }
+                    require(renamed) { "Could not rename file; check storage write permission" }
 
                     renamedItem(
                         doc = doc,
@@ -539,7 +560,7 @@ class DocumentScanner(private val context: Context) {
                 val file = File(doc.path)
                 val isAppPrivate = file.absolutePath.startsWith(context.filesDir.absolutePath) ||
                     file.absolutePath.startsWith(context.cacheDir.absolutePath)
-                if (!isAppPrivate && !file.canWrite()) {
+                if (!isAppPrivate && (!hasWritePermission() || !file.canWrite())) {
                     return@runCatching false
                 }
                 file.delete()

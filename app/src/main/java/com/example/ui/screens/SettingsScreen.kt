@@ -615,7 +615,16 @@ private fun SettingsFoldersOverview(
 ) {
     val visibleCount = settings.visibleDocTypes.size
     val safFoldersCount = settings.customFolderUris.size
-    val folderStatusLabel = if (safFoldersCount > 0) "$safFoldersCount folder(s) linked" else "Scoped SAF"
+    val storageStatus = when {
+        hasReadPermission && hasWritePermission -> "All files granted"
+        hasReadPermission -> "Read only"
+        else -> "Permission needed"
+    }
+    val folderStatusLabel = if (safFoldersCount > 0) {
+        "$storageStatus • $safFoldersCount folder(s)"
+    } else {
+        storageStatus
+    }
     val appearanceSummary = buildString {
         append(settings.themeMode.label.removeSuffix(" Mode"))
         append(if (settings.usePillTopBar) " • Pill Topbar" else " • Flat Topbar")
@@ -1237,24 +1246,47 @@ private fun SettingsFolderDetailScreen(
 
                         SettingsFolderId.STORAGE -> {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Scoped Document Access",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "All Files Offline Access",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    if (!hasFullStorageAccess) {
+                                        val grantInteraction = androidx.compose.runtime.remember { MutableInteractionSource() }
+                                        Button(
+                                            onClick = onRequestStorageAccess,
+                                            interactionSource = grantInteraction,
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .bouncyPressScale(grantInteraction, pressedScale = 0.92f)
+                                                .testTag("settings_grant_storage_button")
+                                        ) {
+                                            Text("Grant")
+                                        }
+                                    }
+                                }
                                 PermissionStatusRow(
-                                    title = "Document Reader",
-                                    subtitle = "Open PDF, DOC, EXCEL, PPT, and TEXT files from any app or linked folder",
+                                    title = "Read Storage Access",
+                                    subtitle = if (hasReadPermission) {
+                                        "Granted — offline scan can read PDF, DOC, EXCEL, PPT & TEXT files"
+                                    } else {
+                                        "Tap Grant to allow reading documents across device storage"
+                                    },
                                     granted = hasReadPermission,
                                     modifier = Modifier.testTag("settings_read_permission_status")
                                 )
                                 PermissionStatusRow(
-                                    title = "Folder Read & Write (SAF)",
-                                    subtitle = if (hasWritePermission || settings.customFolderUris.isNotEmpty()) {
-                                        "Linked via Storage Access Framework — scan, rename & delete enabled"
+                                    title = "Write Storage Access (Rename & Delete)",
+                                    subtitle = if (hasWritePermission) {
+                                        "Granted — rename & delete files directly on storage"
                                     } else {
-                                        "Tap Add Folder below to scan & edit device folders safely"
+                                        "Tap Grant to enable renaming & deleting documents"
                                     },
-                                    granted = hasWritePermission || settings.customFolderUris.isNotEmpty(),
+                                    granted = hasWritePermission,
                                     modifier = Modifier.testTag("settings_write_permission_status")
                                 )
                             }

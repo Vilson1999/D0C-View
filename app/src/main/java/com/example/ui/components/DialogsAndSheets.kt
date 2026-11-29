@@ -456,3 +456,45 @@ fun SortOptionsSheet(
         }
     }
 }
+
+@Composable
+fun StoragePermissionDialog(
+    onGrantAccess: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = AppIcons.storage(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(stringResource(R.string.grant_storage_title))
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.grant_storage_message),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onGrantAccess,
+                modifier = Modifier.testTag("permission_dialog_grant_button")
+            ) {
+                Text(stringResource(R.string.grant_storage_button))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("permission_dialog_dismiss_button")
+            ) {
+                Text("Not Now")
+            }
+        }
+    )
+}

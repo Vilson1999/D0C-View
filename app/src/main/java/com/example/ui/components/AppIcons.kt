@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
@@ -152,6 +154,9 @@ object AppIcons {
 
     @Composable fun share(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.Share else Icons.Filled.Share
+
+    @Composable fun screenRotation(): ImageVector =
+        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ScreenRotation else Icons.Filled.ScreenRotation
 
     @Composable fun info(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.Info else Icons.Filled.Info

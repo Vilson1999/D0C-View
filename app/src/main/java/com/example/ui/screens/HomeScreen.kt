@@ -124,6 +124,7 @@ import com.example.ui.components.DocumentInfoSheet
 import com.example.ui.components.EmptyDocumentsIllustration
 import com.example.ui.components.RenameDocumentDialog
 import com.example.ui.components.SortOptionsSheet
+import com.example.ui.components.StoragePermissionDialog
 import com.example.ui.components.TopBarActionButton
 import com.example.ui.components.TopBarSearchField
 import com.example.ui.theme.AppMotion
@@ -383,6 +384,7 @@ fun HomeScreen(
     var renameTarget by remember { mutableStateOf<DocumentItem?>(null) }
     var deleteTargets by remember { mutableStateOf<List<DocumentItem>?>(null) }
     var infoTargets by remember { mutableStateOf<List<DocumentItem>?>(null) }
+    var permissionDialogDismissed by rememberSaveable { mutableStateOf(false) }
 
     // Wait up to 5 seconds showing big loading circle before showing the "No documents found" logo
     val isHomeVisible = !suppressPermissionDialog
@@ -723,8 +725,8 @@ fun HomeScreen(
                                             EmptyCategoryState(
                                                 docType = pageType,
                                                 isSearching = uiState.searchQuery.isNotBlank(),
-                                                showAddFolderAction = uiState.settings.customFolderUris.isEmpty(),
-                                                onAddFolderClick = onRequestStorageAccess
+                                                showGrantStorageAction = !uiState.hasFullStorageAccess,
+                                                onGrantStorageClick = onRequestStorageAccess
                                             )
                                         }
                                     }
@@ -741,6 +743,13 @@ fun HomeScreen(
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                            if (!uiState.hasFullStorageAccess && uiState.searchQuery.isBlank()) {
+                                item(key = "storage_permission_banner") {
+                                    StoragePermissionBannerCard(
+                                        onGrantClick = onRequestStorageAccess
+                                    )
+                                }
+                            }
                             items(docs, key = { it.id }) { doc ->
                                 val isSelected = doc.id in uiState.selectedDocIds
                                 DocumentCard(
@@ -845,6 +854,16 @@ fun HomeScreen(
         DocumentInfoSheet(
             docs = targets,
             onDismiss = { infoTargets = null }
+        )
+    }
+
+    if (!uiState.hasFullStorageAccess && !suppressPermissionDialog && !permissionDialogDismissed) {
+        StoragePermissionDialog(
+            onGrantAccess = {
+                permissionDialogDismissed = true
+                onRequestStorageAccess()
+            },
+            onDismiss = { permissionDialogDismissed = true }
         )
     }
     }
@@ -1360,11 +1379,64 @@ private fun BottomToolbarAction(
 }
 
 @Composable
+private fun StoragePermissionBannerCard(
+    onGrantClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("storage_permission_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.storage(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(AppIcons.scaledSize(22.dp))
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.grant_storage_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = "Grant All Files access to scan, rename & delete documents",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                )
+            }
+            val grantInteraction = remember { MutableInteractionSource() }
+            Button(
+                onClick = onGrantClick,
+                interactionSource = grantInteraction,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .bouncyPressScale(grantInteraction, pressedScale = 0.92f)
+                    .defaultMinSize(minHeight = 40.dp)
+                    .testTag("banner_grant_storage_button")
+            ) {
+                Text("Grant")
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyCategoryState(
     docType: DocType,
     isSearching: Boolean,
-    showAddFolderAction: Boolean = false,
-    onAddFolderClick: () -> Unit = {}
+    showGrantStorageAction: Boolean = false,
+    onGrantStorageClick: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -1393,18 +1465,18 @@ private fun EmptyCategoryState(
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center
             )
-            if (!isSearching && showAddFolderAction) {
-                val addFolderInteraction = remember { MutableInteractionSource() }
+            if (!isSearching && showGrantStorageAction) {
+                val grantInteraction = remember { MutableInteractionSource() }
                 OutlinedButton(
-                    onClick = onAddFolderClick,
-                    interactionSource = addFolderInteraction,
+                    onClick = onGrantStorageClick,
+                    interactionSource = grantInteraction,
                     modifier = Modifier
-                        .bouncyPressScale(addFolderInteraction, pressedScale = 0.92f)
+                        .bouncyPressScale(grantInteraction, pressedScale = 0.92f)
                         .defaultMinSize(minHeight = 48.dp)
-                        .testTag("home_add_folder_button")
+                        .testTag("home_grant_storage_button")
                 ) {
                     Icon(
-                        imageVector = AppIcons.createNewFolder(),
+                        imageVector = AppIcons.storage(),
                         contentDescription = null,
                         modifier = Modifier.size(AppIcons.scaledSize(18.dp))
                     )

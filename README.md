@@ -8,6 +8,12 @@
 
 <p align="center"><em>An offline document viewer for finding and reading documents stored on your Android device. No internet connection or data collection.</em></p>
 
+<p align="center">
+  <a href="https://github.com/Vilson1999/D0C-View/releases/latest"><img src="https://img.shields.io/badge/Release%20APK-Download-2E7D32?style=for-the-badge&logo=android&logoColor=white" alt="Download Release APK"></a>
+  &nbsp;
+  <a href="https://github.com/Vilson1999/D0C-View/releases?q=prerelease%3Atrue"><img src="https://img.shields.io/badge/Beta%20APK-Pre--release-E65100?style=for-the-badge&logo=android&logoColor=white" alt="Download Beta APK"></a>
+</p>
+
 ## Screenshots
 
 <table>

@@ -9,5 +9,7 @@
     public static int e(...);
 }
 
+-allowaccessmodification
+-repackageclasses 'o'
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

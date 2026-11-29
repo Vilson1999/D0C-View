@@ -59,6 +59,7 @@ data class HomeUiState(
     val cacheSizeBytes: Long = 0L,
     val settings: AppSettings = AppSettings()
 ) {
+    val hasFullStorageAccess: Boolean get() = hasDocumentReadPermission && hasDocumentWritePermission
     val isSelectionMode: Boolean get() = selectedDocIds.isNotEmpty()
     val visibleDocuments: List<DocumentItem> get() = documentsByType[selectedCategory].orEmpty()
     val selectedDocuments: List<DocumentItem>
@@ -756,7 +757,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err ->
                     if (doc.isFilePath && !scanner.hasWritePermission()) {
                         _writePermissionRequired.tryEmit(Unit)
-                        _messages.tryEmit("Link the parent folder to rename this file")
+                        _messages.tryEmit("Storage write permission required to rename this file")
                     } else {
                         _messages.tryEmit(err.localizedMessage ?: "Rename failed")
                     }
@@ -793,7 +794,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onComplete?.invoke()
             } else if (docs.any { it.isFilePath } && !scanner.hasWritePermission()) {
                 _writePermissionRequired.tryEmit(Unit)
-                _messages.tryEmit("Link the parent folder to delete this file")
+                _messages.tryEmit("Storage write permission required to delete this file")
             } else {
                 _messages.tryEmit("Unable to delete document (read-only storage)")
             }

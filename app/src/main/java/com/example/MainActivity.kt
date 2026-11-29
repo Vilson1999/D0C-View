@@ -1,5 +1,6 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
@@ -241,8 +242,42 @@ private fun DocVaultApp(
         }
     }
 
+    val legacyPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshStorageAccessAndScan(userInitiated = true)
+    }
+
+    val manageAllFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshStorageAccessAndScan(userInitiated = true)
+    }
+
     val requestStorageAccess: () -> Unit = {
-        folderPickerLauncher.launch(null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val packageIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            runCatching {
+                manageAllFilesLauncher.launch(packageIntent)
+            }.onFailure {
+                runCatching {
+                    manageAllFilesLauncher.launch(fallbackIntent)
+                }.onFailure {
+                    folderPickerLauncher.launch(null)
+                }
+            }
+        } else {
+            legacyPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -369,7 +404,7 @@ private fun DocVaultApp(
                         onRequestStorageAccess = requestStorageAccess,
                         onPullRefresh = viewModel::pullToRefreshDocuments,
                         onShowAllDocTypes = { viewModel.setAllDocTypesVisible(true) },
-                        isHiddenBehindSplash = showAppOpenLoading,
+                        suppressPermissionDialog = showAppOpenLoading,
                         syncSystemBars = !showAppOpenLoading && currentRoute == ROUTE_HOME
                     )
                 }
@@ -425,6 +460,7 @@ private fun DocVaultApp(
                         isDarkTheme = isDarkTheme,
                         hasReadPermission = uiState.hasDocumentReadPermission,
                         hasWritePermission = uiState.hasDocumentWritePermission,
+                        hasFullStorageAccess = uiState.hasFullStorageAccess,
                         dotFolderDocCount = uiState.dotFolderDocCount,
                         countsByType = uiState.rawCountsByType,
                         cacheSizeBytes = uiState.cacheSizeBytes,

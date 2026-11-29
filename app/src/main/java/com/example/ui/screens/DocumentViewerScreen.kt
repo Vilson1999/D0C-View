@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -93,6 +94,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -632,6 +634,17 @@ fun DocumentViewerScreen(
 
                             Spacer(modifier = Modifier.width(4.dp))
 
+                            val configuration = LocalConfiguration.current
+                            val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                            val rotateRotation by animateFloatAsState(
+                                targetValue = if (isLandscape) 90f else 0f,
+                                animationSpec = AppMotionPolicy.bouncySpring(
+                                    animationsEnabled = animationsEnabled,
+                                    dampingRatio = 0.52f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                label = "viewerRotateIcon"
+                            )
                             val actionButtonSize = if (materialIconsEnabled) 34.dp else 42.dp
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(if (materialIconsEnabled) 5.dp else 0.dp),
@@ -639,19 +652,26 @@ fun DocumentViewerScreen(
                             ) {
                                 TopBarActionButton(
                                     onClick = {
-                                        DocumentActionsHelper.shareDocuments(context, listOf(currentDoc))
+                                        val nextTarget = if (isLandscape) {
+                                            DocumentViewOrientation.PORTRAIT
+                                        } else {
+                                            DocumentViewOrientation.LANDSCAPE
+                                        }
+                                        activity?.requestedOrientation = ScreenOrientationPolicy.nextManualOrientation(isLandscape)
+                                        onSaveReaderScreenOrientation(nextTarget)
                                         uiInteractionNonce++
                                     },
                                     accentColor = viewerAccentColor,
                                     plainTint = topBarContentColor,
                                     buttonSize = actionButtonSize,
                                     cornerRadius = 10.dp,
-                                    modifier = Modifier.testTag("viewer_share_button")
+                                    modifier = Modifier.testTag("viewer_rotate_button")
                                 ) { tint ->
                                     Icon(
-                                        imageVector = AppIcons.share(),
-                                        contentDescription = stringResource(R.string.action_share),
-                                        tint = tint
+                                        imageVector = AppIcons.screenRotation(),
+                                        contentDescription = "Rotate screen",
+                                        tint = tint,
+                                        modifier = Modifier.graphicsLayer { rotationZ = rotateRotation }
                                     )
                                 }
 
