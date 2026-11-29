@@ -134,7 +134,6 @@ import com.example.ui.theme.LocalMaterialUiEnabled
 import com.example.ui.theme.NavigationBarSideBackdrop
 import com.example.ui.theme.SyncSystemBarsAppearance
 import com.example.ui.theme.SystemBarContrastPolicy
-import com.example.ui.theme.TopBarPillShape
 import com.example.ui.theme.bouncyPressScale
 import com.example.viewmodel.HomeUiState
 import kotlin.math.absoluteValue
@@ -195,7 +194,7 @@ fun HomeScreen(
     onRequestStorageAccess: () -> Unit,
     onPullRefresh: () -> Unit,
     onShowAllDocTypes: () -> Unit,
-    isHiddenBehindSplash: Boolean = false,
+    suppressPermissionDialog: Boolean = false,
     syncSystemBars: Boolean = true
 ) {
     val context = LocalContext.current
@@ -276,7 +275,7 @@ fun HomeScreen(
         animationSpec = AppMotionPolicy.smoothTween(animationsEnabled, 240),
         label = "homeBottomBarColor"
     )
-    if (syncSystemBars && !isHiddenBehindSplash) {
+    if (syncSystemBars && !suppressPermissionDialog) {
         SyncSystemBarsAppearance(
             statusBarColor = statusBarColor,
             navigationBarColor = bottomBarColor
@@ -386,7 +385,7 @@ fun HomeScreen(
     var infoTargets by remember { mutableStateOf<List<DocumentItem>?>(null) }
 
     // Wait up to 5 seconds showing big loading circle before showing the "No documents found" logo
-    val isHomeVisible = !isHiddenBehindSplash
+    val isHomeVisible = !suppressPermissionDialog
     var emptyWaitElapsed by rememberSaveable { mutableStateOf(false) }
     var wasAccessGrantScanning by remember { mutableStateOf(false) }
 
@@ -916,7 +915,7 @@ private fun HomeTopBar(
                     onClose = onCloseSearch,
                     inputTestTag = "search_input",
                     closeTestTag = "topbar_search_close_button",
-                    shape = if (usePillTopBar) TopBarPillShape else RoundedCornerShape(14.dp),
+                    shape = if (usePillTopBar) RoundedCornerShape(16.dp) else RoundedCornerShape(14.dp),
                     accentColor = accentColor,
                     height = if (usePillTopBar) 58.dp else 48.dp
                 )
@@ -1053,7 +1052,7 @@ private fun HomeTopBar(
                         .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)
                 ) {
                     Surface(
-                        shape = TopBarPillShape,
+                        shape = RoundedCornerShape(16.dp),
                         color = pillColor,
                         border = if (showPillBorder) {
                             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1173,7 +1172,7 @@ private fun SelectionTopBar(
                 .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)
         ) {
             Surface(
-                shape = TopBarPillShape,
+                shape = RoundedCornerShape(16.dp),
                 color = pillColor,
                 contentColor = contentColor,
                 border = if (showPillBorder) {

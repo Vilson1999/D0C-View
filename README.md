@@ -16,9 +16,6 @@
     <td align="center"><img src="public/assets/aistudio/Screenshot_20261125-203858_287c2184.png" alt="D0C View DOC list" width="220"></td>
     <td align="center"><img src="public/assets/aistudio/Screenshot_20261125-203942_19ade660.png" alt="D0C View settings" width="220"></td>
   </tr>
-  <tr>
-    <td align="center" colspan="3"><img src="public/assets/aistudio/Screenshot_20261128-EXCEL.png" alt="D0C View Excel list" width="220"></td>
-  </tr>
 </table>
 
 ## App details

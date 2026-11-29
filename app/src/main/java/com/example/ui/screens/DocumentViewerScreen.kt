@@ -139,7 +139,6 @@ import com.example.ui.theme.LocalMaterialIconsEnabled
 import com.example.ui.theme.NavigationBarSideBackdrop
 import com.example.ui.theme.SyncSystemBarsAppearance
 import com.example.ui.theme.SystemBarContrastPolicy
-import com.example.ui.theme.TopBarPillShape
 import kotlin.math.absoluteValue
 import kotlinx.coroutines.delay
 
@@ -154,6 +153,7 @@ fun DocumentViewerScreen(
     onSavePageViewMode: (DocType, PageViewMode) -> Unit = { _, _ -> },
     onSaveRenderFormat: (DocType, OfficeRenderFormat) -> Unit = { _, _ -> },
     onSaveDocumentOrientation: (DocType, DocumentViewOrientation) -> Unit = { _, _ -> },
+    onSaveReaderScreenOrientation: (DocumentViewOrientation) -> Unit = {},
     onSaveOrgZoomScale: (DocType, Float) -> Unit = { _, _ -> },
     syncSystemBars: Boolean = true
 ) {
@@ -772,7 +772,7 @@ fun DocumentViewerScreen(
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Surface(
-                            shape = TopBarPillShape,
+                            shape = RoundedCornerShape(16.dp),
                             color = topBarColor,
                             tonalElevation = 0.dp,
                             border = if (!useColorfulTopBar) {
@@ -962,17 +962,45 @@ private fun <T> PagedOrContinuousViewer(
                 } else {
                     pagerContent()
                 }
-                AnimatedPageIndicatorOverlay(
+                AnimatedVisibility(
                     visible = showPagePill,
-                    animationsEnabled = animationsEnabled,
-                    text = "$unitLabel ${pagerState.currentPage + 1} / $total",
-                    pillColor = pagePillColor,
-                    contentColor = pagePillContentColor,
+                    enter = if (animationsEnabled) {
+                        slideInVertically(
+                            initialOffsetY = { it / 2 },
+                            animationSpec = spring(
+                                dampingRatio = AppMotionPolicy.GENTLE_BOUNCY_DAMPING_RATIO,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        ) + scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = spring(
+                                dampingRatio = AppMotionPolicy.BOUNCY_DAMPING_RATIO,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        ) + fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing))
+                    } else {
+                        EnterTransition.None
+                    },
+                    exit = if (animationsEnabled) {
+                        slideOutVertically(
+                            targetOffsetY = { it / 2 },
+                            animationSpec = tween(180, easing = AppMotionPolicy.SmoothEasing)
+                        ) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(tween(150))
+                    } else {
+                        ExitTransition.None
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 14.dp)
-                )
+                ) {
+                    PageIndicatorPill(
+                        text = "$unitLabel ${pagerState.currentPage + 1} / $total",
+                        pillColor = pagePillColor,
+                        contentColor = pagePillContentColor,
+                        modifier = Modifier.testTag("viewer_page_pill")
+                    )
+                }
             }
         } else {
             val listState = rememberLazyListState()
@@ -1016,17 +1044,45 @@ private fun <T> PagedOrContinuousViewer(
                 } else {
                     listContent()
                 }
-                AnimatedPageIndicatorOverlay(
+                AnimatedVisibility(
                     visible = showPagePill,
-                    animationsEnabled = animationsEnabled,
-                    text = "$unitLabel $current / ${items.size}",
-                    pillColor = pagePillColor,
-                    contentColor = pagePillContentColor,
+                    enter = if (animationsEnabled) {
+                        slideInVertically(
+                            initialOffsetY = { it / 2 },
+                            animationSpec = spring(
+                                dampingRatio = AppMotionPolicy.GENTLE_BOUNCY_DAMPING_RATIO,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        ) + scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = spring(
+                                dampingRatio = AppMotionPolicy.BOUNCY_DAMPING_RATIO,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        ) + fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing))
+                    } else {
+                        EnterTransition.None
+                    },
+                    exit = if (animationsEnabled) {
+                        slideOutVertically(
+                            targetOffsetY = { it / 2 },
+                            animationSpec = tween(180, easing = AppMotionPolicy.SmoothEasing)
+                        ) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(tween(150))
+                    } else {
+                        ExitTransition.None
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 14.dp)
-                )
+                ) {
+                    PageIndicatorPill(
+                        text = "$unitLabel $current / ${items.size}",
+                        pillColor = pagePillColor,
+                        contentColor = pagePillContentColor,
+                        modifier = Modifier.testTag("viewer_page_pill")
+                    )
+                }
             }
         }
     }
@@ -1371,17 +1427,45 @@ private fun PlainTextViewerContent(
                         }
                     }
                 }
-                AnimatedPageIndicatorOverlay(
+                AnimatedVisibility(
                     visible = showPagePill && pages.size > 1,
-                    animationsEnabled = animationsEnabled,
-                    text = "Page ${currentPage.coerceAtMost(pages.size)} / ${pages.size}",
-                    pillColor = pagePillColor,
-                    contentColor = pagePillContentColor,
+                    enter = if (animationsEnabled) {
+                        slideInVertically(
+                            initialOffsetY = { it / 2 },
+                            animationSpec = spring(
+                                dampingRatio = AppMotionPolicy.GENTLE_BOUNCY_DAMPING_RATIO,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        ) + scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = spring(
+                                dampingRatio = AppMotionPolicy.BOUNCY_DAMPING_RATIO,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        ) + fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing))
+                    } else {
+                        EnterTransition.None
+                    },
+                    exit = if (animationsEnabled) {
+                        slideOutVertically(
+                            targetOffsetY = { it / 2 },
+                            animationSpec = tween(180, easing = AppMotionPolicy.SmoothEasing)
+                        ) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(tween(150))
+                    } else {
+                        ExitTransition.None
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 14.dp)
-                )
+                ) {
+                    PageIndicatorPill(
+                        text = "Page ${currentPage.coerceAtMost(pages.size)} / ${pages.size}",
+                        pillColor = pagePillColor,
+                        contentColor = pagePillContentColor,
+                        modifier = Modifier.testTag("viewer_page_pill")
+                    )
+                }
             }
         }
     }
@@ -1421,53 +1505,6 @@ private fun PlainTextLine(
             softWrap = wordWrap,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = if (wordWrap) Modifier.weight(1f) else Modifier
-        )
-    }
-}
-
-@Composable
-private fun AnimatedPageIndicatorOverlay(
-    visible: Boolean,
-    animationsEnabled: Boolean,
-    text: String,
-    pillColor: Color,
-    contentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = if (animationsEnabled) {
-            slideInVertically(
-                initialOffsetY = { it / 2 },
-                animationSpec = spring(
-                    dampingRatio = AppMotionPolicy.GENTLE_BOUNCY_DAMPING_RATIO,
-                    stiffness = Spring.StiffnessMedium
-                )
-            ) + scaleIn(
-                initialScale = 0.85f,
-                animationSpec = spring(
-                    dampingRatio = AppMotionPolicy.BOUNCY_DAMPING_RATIO,
-                    stiffness = Spring.StiffnessMedium
-                )
-            ) + fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing))
-        } else {
-            EnterTransition.None
-        },
-        exit = if (animationsEnabled) {
-            slideOutVertically(
-                targetOffsetY = { it / 2 },
-                animationSpec = tween(180, easing = AppMotionPolicy.SmoothEasing)
-            ) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(tween(150))
-        } else {
-            ExitTransition.None
-        },
-        modifier = modifier
-    ) {
-        PageIndicatorPill(
-            text = text,
-            pillColor = pillColor,
-            contentColor = contentColor,
-            modifier = Modifier.testTag("viewer_page_pill")
         )
     }
 }

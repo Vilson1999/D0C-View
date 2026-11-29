@@ -105,7 +105,6 @@ import com.example.ui.theme.PptPillColor
 import com.example.ui.theme.SyncSystemBarsAppearance
 import com.example.ui.theme.SystemBarContrastPolicy
 import com.example.ui.theme.TextPillColor
-import com.example.ui.theme.TopBarPillShape
 import com.example.ui.theme.bouncyPressScale
 import kotlin.math.roundToInt
 
@@ -132,6 +131,7 @@ fun SettingsScreen(
     isDarkTheme: Boolean,
     hasReadPermission: Boolean,
     hasWritePermission: Boolean,
+    hasFullStorageAccess: Boolean,
     dotFolderDocCount: Int,
     countsByType: Map<DocType, Int>,
     cacheSizeBytes: Long,
@@ -266,7 +266,7 @@ fun SettingsScreen(
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Surface(
-                            shape = TopBarPillShape,
+                            shape = RoundedCornerShape(16.dp),
                             color = topBarColor,
                             contentColor = topBarContentColor,
                             border = if (!useColorfulTopBar) {
@@ -302,20 +302,93 @@ fun SettingsScreen(
                                     )
                                 }
                                 val currentFolder = activeFolder
-                                SettingsTopBarTitleAndBadge(
-                                    currentFolder = currentFolder,
-                                    useColorfulTopBar = useColorfulTopBar,
-                                    topBarContentColor = topBarContentColor,
-                                    subtitleColor = subtitleColor,
-                                    badgeCornerRadius = if (materialIconsEnabled) 8.dp else null,
-                                    titleStyle = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = 20.sp,
-                                        lineHeight = 24.sp
-                                    ),
-                                    titleEndPadding = 4.dp,
-                                    badgeAnimationLabel = "settingsPillTopBarBadge",
-                                    modifier = Modifier.weight(1f)
-                                )
+                                AnimatedContent(
+                                    targetState = currentFolder,
+                                    transitionSpec = {
+                                        if (!animationsEnabled) {
+                                            EnterTransition.None togetherWith ExitTransition.None
+                                        } else {
+                                            (fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing)) +
+                                                scaleIn(
+                                                    initialScale = 0.72f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = AppMotionPolicy.BOUNCY_DAMPING_RATIO,
+                                                        stiffness = Spring.StiffnessMedium
+                                                    )
+                                                )).togetherWith(
+                                                fadeOut(tween(120)) + scaleOut(targetScale = 0.75f, animationSpec = tween(120))
+                                            )
+                                        }
+                                    },
+                                    label = "settingsPillTopBarBadge"
+                                ) { folderForBadge ->
+                                    if (folderForBadge != null) {
+                                        val badgeColors = AppIcons.styledColors(folderForBadge.color)
+                                        Surface(
+                                            shape = if (materialIconsEnabled) RoundedCornerShape(8.dp) else CircleShape,
+                                            color = if (materialIconsEnabled) {
+                                                badgeColors.background
+                                            } else if (useColorfulTopBar) {
+                                                topBarContentColor.copy(alpha = 0.16f)
+                                            } else {
+                                                folderForBadge.color.copy(alpha = 0.16f)
+                                            },
+                                            border = if (materialIconsEnabled) {
+                                                BorderStroke(0.8.dp, badgeColors.icon.copy(alpha = 0.18f))
+                                            } else {
+                                                null
+                                            },
+                                            modifier = Modifier
+                                                .padding(start = 8.dp)
+                                                .size(28.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = folderIconFor(folderForBadge),
+                                                    contentDescription = null,
+                                                    tint = if (materialIconsEnabled) {
+                                                        badgeColors.icon
+                                                    } else if (useColorfulTopBar) {
+                                                        topBarContentColor
+                                                    } else {
+                                                        folderForBadge.color
+                                                    },
+                                                    modifier = Modifier.size(AppIcons.scaledSize(15.dp))
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 10.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = currentFolder?.title ?: "Settings",
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontSize = 20.sp,
+                                            lineHeight = 24.sp
+                                        ),
+                                        color = topBarContentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (currentFolder != null) {
+                                            "${currentFolder.itemCount} settings"
+                                        } else {
+                                            "Select a folder"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = subtitleColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -342,17 +415,90 @@ fun SettingsScreen(
                             )
                         }
                         val currentFolder = activeFolder
-                        SettingsTopBarTitleAndBadge(
-                            currentFolder = currentFolder,
-                            useColorfulTopBar = useColorfulTopBar,
-                            topBarContentColor = topBarContentColor,
-                            subtitleColor = subtitleColor,
-                            badgeCornerRadius = if (materialIconsEnabled) 8.dp else 7.dp,
-                            titleStyle = MaterialTheme.typography.titleLarge,
-                            titleEndPadding = 8.dp,
-                            badgeAnimationLabel = "settingsFlatTopBarBadge",
-                            modifier = Modifier.weight(1f)
-                        )
+                        AnimatedContent(
+                            targetState = currentFolder,
+                            transitionSpec = {
+                                if (!animationsEnabled) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    (fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing)) +
+                                        scaleIn(
+                                            initialScale = 0.72f,
+                                            animationSpec = spring(
+                                                dampingRatio = AppMotionPolicy.BOUNCY_DAMPING_RATIO,
+                                                stiffness = Spring.StiffnessMedium
+                                            )
+                                        )).togetherWith(
+                                        fadeOut(tween(120)) + scaleOut(targetScale = 0.75f, animationSpec = tween(120))
+                                    )
+                                }
+                            },
+                            label = "settingsFlatTopBarBadge"
+                        ) { folderForBadge ->
+                            if (folderForBadge != null) {
+                                val badgeColors = AppIcons.styledColors(folderForBadge.color)
+                                Surface(
+                                    shape = RoundedCornerShape(if (materialIconsEnabled) 8.dp else 7.dp),
+                                    color = if (materialIconsEnabled) {
+                                        badgeColors.background
+                                    } else if (useColorfulTopBar) {
+                                        topBarContentColor.copy(alpha = 0.16f)
+                                    } else {
+                                        folderForBadge.color.copy(alpha = 0.16f)
+                                    },
+                                    border = if (materialIconsEnabled) {
+                                        BorderStroke(0.8.dp, badgeColors.icon.copy(alpha = 0.18f))
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                        .padding(start = 8.dp)
+                                        .size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = folderIconFor(folderForBadge),
+                                            contentDescription = null,
+                                            tint = if (materialIconsEnabled) {
+                                                badgeColors.icon
+                                            } else if (useColorfulTopBar) {
+                                                topBarContentColor
+                                            } else {
+                                                folderForBadge.color
+                                            },
+                                            modifier = Modifier.size(AppIcons.scaledSize(15.dp))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 10.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = currentFolder?.title ?: "Settings",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = topBarContentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (currentFolder != null) {
+                                    "${currentFolder.itemCount} settings"
+                                } else {
+                                    "Select a folder"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = subtitleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -385,6 +531,8 @@ fun SettingsScreen(
             if (folder == null) {
                 SettingsFoldersOverview(
                     settings = settings,
+                    hasReadPermission = hasReadPermission,
+                    hasWritePermission = hasWritePermission,
                     onOpenFolder = { activeFolder = it }
                 )
             } else {
@@ -393,6 +541,7 @@ fun SettingsScreen(
                     settings = settings,
                     hasReadPermission = hasReadPermission,
                     hasWritePermission = hasWritePermission,
+                    hasFullStorageAccess = hasFullStorageAccess,
                     dotFolderDocCount = dotFolderDocCount,
                     countsByType = countsByType,
                     cacheSizeBytes = cacheSizeBytes,
@@ -445,111 +594,6 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsTopBarTitleAndBadge(
-    currentFolder: SettingsFolderId?,
-    useColorfulTopBar: Boolean,
-    topBarContentColor: Color,
-    subtitleColor: Color,
-    badgeCornerRadius: androidx.compose.ui.unit.Dp?,
-    titleStyle: androidx.compose.ui.text.TextStyle,
-    titleEndPadding: androidx.compose.ui.unit.Dp,
-    badgeAnimationLabel: String,
-    modifier: Modifier = Modifier
-) {
-    val materialIconsEnabled = LocalMaterialIconsEnabled.current
-    val animationsEnabled = LocalAnimationsEnabled.current
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AnimatedContent(
-            targetState = currentFolder,
-            transitionSpec = {
-                if (!animationsEnabled) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    (fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing)) +
-                        scaleIn(
-                            initialScale = 0.72f,
-                            animationSpec = spring(
-                                dampingRatio = AppMotionPolicy.BOUNCY_DAMPING_RATIO,
-                                stiffness = Spring.StiffnessMedium
-                            )
-                        )).togetherWith(
-                        fadeOut(tween(120)) + scaleOut(targetScale = 0.75f, animationSpec = tween(120))
-                    )
-                }
-            },
-            label = badgeAnimationLabel
-        ) { folderForBadge ->
-            if (folderForBadge != null) {
-                val badgeColors = AppIcons.styledColors(folderForBadge.color)
-                Surface(
-                    shape = if (badgeCornerRadius != null) RoundedCornerShape(badgeCornerRadius) else CircleShape,
-                    color = if (materialIconsEnabled) {
-                        badgeColors.background
-                    } else if (useColorfulTopBar) {
-                        topBarContentColor.copy(alpha = 0.16f)
-                    } else {
-                        folderForBadge.color.copy(alpha = 0.16f)
-                    },
-                    border = if (materialIconsEnabled) {
-                        BorderStroke(0.8.dp, badgeColors.icon.copy(alpha = 0.18f))
-                    } else {
-                        null
-                    },
-                    modifier = Modifier
-                        .padding(start = 8.dp)
-                        .size(28.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = folderIconFor(folderForBadge),
-                            contentDescription = null,
-                            tint = if (materialIconsEnabled) {
-                                badgeColors.icon
-                            } else if (useColorfulTopBar) {
-                                topBarContentColor
-                            } else {
-                                folderForBadge.color
-                            },
-                            modifier = Modifier.size(AppIcons.scaledSize(15.dp))
-                        )
-                    }
-                }
-            }
-        }
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 10.dp, end = titleEndPadding),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = currentFolder?.title ?: "Settings",
-                style = titleStyle,
-                color = topBarContentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = if (currentFolder != null) {
-                    "${currentFolder.itemCount} settings"
-                } else {
-                    "Select a folder"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = subtitleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun folderIconFor(folder: SettingsFolderId): ImageVector = when (folder) {
     SettingsFolderId.PDF -> docTypeIcon(DocType.PDF)
     SettingsFolderId.DOCX -> docTypeIcon(DocType.DOC)
@@ -565,6 +609,8 @@ private fun folderIconFor(folder: SettingsFolderId): ImageVector = when (folder)
 @Composable
 private fun SettingsFoldersOverview(
     settings: AppSettings,
+    hasReadPermission: Boolean,
+    hasWritePermission: Boolean,
     onOpenFolder: (SettingsFolderId) -> Unit
 ) {
     val visibleCount = settings.visibleDocTypes.size
@@ -819,6 +865,7 @@ private fun SettingsFolderDetailScreen(
     settings: AppSettings,
     hasReadPermission: Boolean,
     hasWritePermission: Boolean,
+    hasFullStorageAccess: Boolean,
     dotFolderDocCount: Int,
     countsByType: Map<DocType, Int>,
     cacheSizeBytes: Long,
