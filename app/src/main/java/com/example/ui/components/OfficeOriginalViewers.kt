@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -91,7 +89,9 @@ import com.example.data.DocAlignment
 import com.example.data.ExcelWorkbook
 import com.example.data.OfficeChart
 import com.example.data.OfficeChartType
+import com.example.data.OfficeGraphicPdfRenderer
 import com.example.data.OfficePageLayout
+import com.example.data.OoxmlWorkbookParser
 import com.example.data.SlidePage
 import com.example.data.WordBlock
 import com.example.data.WordPage
@@ -124,33 +124,6 @@ private fun isDarkRgb(rgb: Int): Boolean {
     val g = (rgb shr 8) and 0xFF
     val b = rgb and 0xFF
     return (0.299f * r + 0.587f * g + 0.114f * b) < 128f
-}
-
-private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int = 4096): Bitmap? = runCatching {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-    var sample = 1
-    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
-        sample *= 2
-    }
-    BitmapFactory.Options().apply {
-        inSampleSize = sample
-        inScaled = false
-        inPreferredConfig = Bitmap.Config.ARGB_8888
-    }.let { opts ->
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-    }
-}.getOrNull()
-
-private fun excelColumnName(colIndex: Int): String {
-    var n = colIndex
-    val sb = StringBuilder()
-    while (n >= 0) {
-        sb.append(('A'.code + (n % 26)).toChar())
-        n = (n / 26) - 1
-    }
-    return sb.reverse().toString()
 }
 
 @Composable
@@ -358,7 +331,7 @@ fun WordRichBlockContent(
 ) {
     if (block.image != null) {
         val img = block.image
-        val bitmap = remember(img) { decodeScaledBitmap(img.bytes) }
+        val bitmap = remember(img) { OfficeGraphicPdfRenderer.decodeScaledBitmap(img.bytes) }
         if (bitmap != null) {
             val align = when (img.alignment) {
                 DocAlignment.LEFT, DocAlignment.JUSTIFY -> Alignment.Start
@@ -945,7 +918,7 @@ fun OfficeOriginalExcelContent(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
-                                                    text = excelColumnName(c),
+                                                    text = OoxmlWorkbookParser.columnLetter(c),
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = PaperInkMuted,

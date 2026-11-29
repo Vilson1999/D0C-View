@@ -3,9 +3,10 @@ package com.example.data
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.util.Base64
+import java.util.zip.ZipInputStream
 
 /**
  * Parses MS Office XML formats (Flat OPC Word XML, Word 2003 XML, Excel SpreadsheetML),
@@ -445,6 +446,77 @@ object OfficeXmlFormatParser {
                 series = seriesList
             )
         }.getOrNull()
+    }
+
+    internal fun unzipOoxmlEntries(
+        bytes: ByteArray,
+        maxTotalBytes: Long = 32L * 1024L * 1024L
+    ): LinkedHashMap<String, ByteArray> {
+        val parts = LinkedHashMap<String, ByteArray>()
+        var totalRead = 0L
+        runCatching {
+            ZipInputStream(BufferedInputStream(ByteArrayInputStream(bytes))).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val data = zis.readBytes()
+                        totalRead += data.size
+                        if (totalRead <= maxTotalBytes) {
+                            parts[entry.name.trimStart('/').lowercase()] = data
+                        }
+                    }
+                    entry = zis.nextEntry
+                }
+            }
+        }
+        return parts
+    }
+
+    internal fun parseOoxmlRelationships(relsBytes: ByteArray?, baseDir: String): Map<String, String> {
+        if (relsBytes == null) return emptyMap()
+        val rels = HashMap<String, String>()
+        runCatching {
+            val parser = newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setInput(ByteArrayInputStream(relsBytes), "UTF-8")
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG && (parser.name ?: "").endsWith("Relationship")) {
+                    val id = parser.getAttributeValue(null, "Id")
+                    val target = parser.getAttributeValue(null, "Target")
+                    if (!id.isNullOrBlank() && !target.isNullOrBlank()) {
+                        rels[id] = normalizeOoxmlPath(baseDir, target)
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return rels
+    }
+
+    internal fun normalizeOoxmlPath(baseDir: String, target: String): String {
+        val clean = target.trim().replace('\\', '/')
+        if (clean.startsWith("/")) return clean.trimStart('/').lowercase()
+        val normalizedBase = baseDir.trim('/')
+        if (normalizedBase.isNotEmpty() && clean.startsWith("$normalizedBase/", ignoreCase = true)) {
+            return clean.lowercase()
+        }
+        val segments = ArrayDeque<String>()
+        normalizedBase.split('/').filter { it.isNotEmpty() }.forEach { segments.addLast(it) }
+        clean.split('/').filter { it.isNotEmpty() && it != "." }.forEach { seg ->
+            if (seg == "..") {
+                if (segments.isNotEmpty()) segments.removeLast()
+            } else {
+                segments.addLast(seg)
+            }
+        }
+        return segments.joinToString("/").lowercase()
+    }
+
+    internal fun resolveOoxmlPartBytes(path: String, parts: Map<String, ByteArray>): ByteArray? {
+        parts[path]?.let { return it }
+        val fileName = path.substringAfterLast('/')
+        return parts.entries.firstOrNull { it.key.endsWith("/$fileName") }?.value
     }
 
     internal fun parseHexRgb(hex: String?): Int? {

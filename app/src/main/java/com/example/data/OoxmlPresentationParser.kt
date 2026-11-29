@@ -1,9 +1,7 @@
 package com.example.data
 
 import org.xmlpull.v1.XmlPullParser
-import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
-import java.util.zip.ZipInputStream
 
 /**
  * Pure-Kotlin offline OOXML PowerPoint (.pptx / .pptm / .potx) parser.
@@ -22,24 +20,7 @@ object OoxmlPresentationParser {
     )
 
     fun parsePptxBytes(bytes: ByteArray): PresentationDeck {
-        val parts = LinkedHashMap<String, ByteArray>()
-        var totalRead = 0L
-
-        runCatching {
-            ZipInputStream(BufferedInputStream(ByteArrayInputStream(bytes))).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val data = zis.readBytes()
-                        totalRead += data.size
-                        if (totalRead <= MAX_TOTAL_UNZIPPED_BYTES) {
-                            parts[entry.name.trimStart('/').lowercase()] = data
-                        }
-                    }
-                    entry = zis.nextEntry
-                }
-            }
-        }
+        val parts = OfficeXmlFormatParser.unzipOoxmlEntries(bytes, MAX_TOTAL_UNZIPPED_BYTES)
 
         if (parts.isEmpty()) {
             return PresentationDeck(emptyList(), OfficeLayoutResolver.DEFAULT_SLIDE_16_9)
@@ -110,7 +91,7 @@ object OoxmlPresentationParser {
 
     private fun resolveOrderedSlidePaths(parts: Map<String, ByteArray>): List<String> {
         val presBytes = parts["ppt/presentation.xml"]
-        val rels = parseRelationships(
+        val rels = OfficeXmlFormatParser.parseOoxmlRelationships(
             parts["ppt/_rels/presentation.xml.rels"],
             baseDir = "ppt/"
         )
@@ -154,7 +135,7 @@ object OoxmlPresentationParser {
         val dir = slidePath.substringBeforeLast('/', "")
         val file = slidePath.substringAfterLast('/')
         val relsPath = if (dir.isEmpty()) "_rels/$file.rels" else "$dir/_rels/$file.rels"
-        val rels = parseRelationships(parts[relsPath], baseDir = if (dir.isEmpty()) "" else "$dir/")
+        val rels = OfficeXmlFormatParser.parseOoxmlRelationships(parts[relsPath], baseDir = if (dir.isEmpty()) "" else "$dir/")
 
         var bgRgb: Int? = null
         val positioned = mutableListOf<PositionedBlock>()
@@ -585,46 +566,6 @@ object OoxmlPresentationParser {
         return result
     }
 
-    private fun parseRelationships(relsBytes: ByteArray?, baseDir: String): Map<String, String> {
-        if (relsBytes == null) return emptyMap()
-        val rels = HashMap<String, String>()
-        runCatching {
-            val parser = OfficeXmlFormatParser.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-            parser.setInput(ByteArrayInputStream(relsBytes), "UTF-8")
-            var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && (parser.name ?: "").endsWith("Relationship")) {
-                    val id = parser.getAttributeValue(null, "Id")
-                    val target = parser.getAttributeValue(null, "Target")
-                    if (!id.isNullOrBlank() && !target.isNullOrBlank()) {
-                        rels[id] = normalizeRelativePath(baseDir, target)
-                    }
-                }
-                event = parser.next()
-            }
-        }
-        return rels
-    }
-
-    private fun normalizeRelativePath(baseDir: String, target: String): String {
-        val clean = target.trim().replace('\\', '/')
-        if (clean.startsWith("/")) return clean.trimStart('/').lowercase()
-        val segments = ArrayDeque<String>()
-        baseDir.trim('/').split('/').filter { it.isNotEmpty() }.forEach { segments.addLast(it) }
-        clean.split('/').filter { it.isNotEmpty() && it != "." }.forEach { seg ->
-            if (seg == "..") {
-                if (segments.isNotEmpty()) segments.removeLast()
-            } else {
-                segments.addLast(seg)
-            }
-        }
-        return segments.joinToString("/").lowercase()
-    }
-
-    private fun resolvePartBytes(path: String, parts: Map<String, ByteArray>): ByteArray? {
-        parts[path]?.let { return it }
-        val fileName = path.substringAfterLast('/')
-        return parts.entries.firstOrNull { it.key.endsWith("/$fileName") }?.value
-    }
+    private fun resolvePartBytes(path: String, parts: Map<String, ByteArray>): ByteArray? =
+        OfficeXmlFormatParser.resolveOoxmlPartBytes(path, parts)
 }

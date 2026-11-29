@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
@@ -72,7 +71,6 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
@@ -181,9 +179,6 @@ object AppIcons {
 
     @Composable fun viewStream(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.ViewStream else Icons.Filled.ViewStream
-
-    @Composable fun screenRotation(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ScreenRotation else Icons.Filled.ScreenRotation
 
     @Composable fun rename(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.DriveFileRenameOutline else Icons.Filled.DriveFileRenameOutline

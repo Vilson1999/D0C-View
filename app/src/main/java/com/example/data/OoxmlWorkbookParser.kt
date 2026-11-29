@@ -1,14 +1,12 @@
 package com.example.data
 
 import org.xmlpull.v1.XmlPullParser
-import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -59,24 +57,7 @@ object OoxmlWorkbookParser {
     )
 
     fun parseXlsxBytes(bytes: ByteArray): ExcelWorkbook {
-        val parts = LinkedHashMap<String, ByteArray>()
-        var totalRead = 0L
-
-        runCatching {
-            ZipInputStream(BufferedInputStream(ByteArrayInputStream(bytes))).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val data = zis.readBytes()
-                        totalRead += data.size
-                        if (totalRead <= MAX_TOTAL_UNZIPPED_BYTES) {
-                            parts[entry.name.trimStart('/').lowercase()] = data
-                        }
-                    }
-                    entry = zis.nextEntry
-                }
-            }
-        }
+        val parts = OfficeXmlFormatParser.unzipOoxmlEntries(bytes, MAX_TOTAL_UNZIPPED_BYTES)
 
         if (parts.isEmpty()) return ExcelWorkbook(emptyList())
 
@@ -102,7 +83,7 @@ object OoxmlWorkbookParser {
 
     private fun resolveSheetRefs(parts: Map<String, ByteArray>): List<SheetRef> {
         val workbookBytes = parts["xl/workbook.xml"]
-        val wbRels = parseRelationships(
+        val wbRels = OfficeXmlFormatParser.parseOoxmlRelationships(
             relsBytes = parts["xl/_rels/workbook.xml.rels"],
             baseDir = "xl/"
         )
@@ -627,7 +608,7 @@ object OoxmlWorkbookParser {
         val sheetDir = sheetPath.substringBeforeLast('/', "")
         val sheetFile = sheetPath.substringAfterLast('/')
         val relsPath = if (sheetDir.isEmpty()) "_rels/$sheetFile.rels" else "$sheetDir/_rels/$sheetFile.rels"
-        val sheetRels = parseRelationships(parts[relsPath], baseDir = if (sheetDir.isEmpty()) "" else "$sheetDir/")
+        val sheetRels = OfficeXmlFormatParser.parseOoxmlRelationships(parts[relsPath], baseDir = if (sheetDir.isEmpty()) "" else "$sheetDir/")
 
         val blocks = mutableListOf<WordBlock>()
         for (targetPath in sheetRels.values) {
@@ -636,7 +617,7 @@ object OoxmlWorkbookParser {
             val drawingDir = targetPath.substringBeforeLast('/', "")
             val drawingFile = targetPath.substringAfterLast('/')
             val drawingRelsPath = "$drawingDir/_rels/$drawingFile.rels"
-            val drawingRels = parseRelationships(parts[drawingRelsPath], baseDir = "$drawingDir/")
+            val drawingRels = OfficeXmlFormatParser.parseOoxmlRelationships(parts[drawingRelsPath], baseDir = "$drawingDir/")
 
             runCatching {
                 val parser = OfficeXmlFormatParser.newPullParser()
@@ -700,48 +681,8 @@ object OoxmlWorkbookParser {
         return blocks
     }
 
-    private fun resolvePartBytes(path: String, parts: Map<String, ByteArray>): ByteArray? {
-        parts[path]?.let { return it }
-        val fileName = path.substringAfterLast('/')
-        return parts.entries.firstOrNull { it.key.endsWith("/$fileName") }?.value
-    }
-
-    private fun parseRelationships(relsBytes: ByteArray?, baseDir: String): Map<String, String> {
-        if (relsBytes == null) return emptyMap()
-        val rels = HashMap<String, String>()
-        runCatching {
-            val parser = OfficeXmlFormatParser.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-            parser.setInput(ByteArrayInputStream(relsBytes), "UTF-8")
-            var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && (parser.name ?: "").endsWith("Relationship")) {
-                    val id = parser.getAttributeValue(null, "Id")
-                    val target = parser.getAttributeValue(null, "Target")
-                    if (!id.isNullOrBlank() && !target.isNullOrBlank()) {
-                        rels[id] = normalizeRelativePath(baseDir, target)
-                    }
-                }
-                event = parser.next()
-            }
-        }
-        return rels
-    }
-
-    private fun normalizeRelativePath(baseDir: String, target: String): String {
-        val clean = target.trim().replace('\\', '/')
-        if (clean.startsWith("/")) return clean.trimStart('/').lowercase()
-        val segments = ArrayDeque<String>()
-        baseDir.trim('/').split('/').filter { it.isNotEmpty() }.forEach { segments.addLast(it) }
-        clean.split('/').filter { it.isNotEmpty() && it != "." }.forEach { seg ->
-            if (seg == "..") {
-                if (segments.isNotEmpty()) segments.removeLast()
-            } else {
-                segments.addLast(seg)
-            }
-        }
-        return segments.joinToString("/").lowercase()
-    }
+    private fun resolvePartBytes(path: String, parts: Map<String, ByteArray>): ByteArray? =
+        OfficeXmlFormatParser.resolveOoxmlPartBytes(path, parts)
 
     private fun parseCellRef(ref: String?): Pair<Int, Int>? {
         if (ref.isNullOrBlank()) return null

@@ -94,12 +94,6 @@ jobs:
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "Using repository release keystore secrets."
-          elif [ -f "$DEBUG_B64_FILE" ] && base64 -d "$DEBUG_B64_FILE" > "$KEYSTORE_FILE" && \
-            keytool -changealias -keystore "$KEYSTORE_FILE" -storepass android -alias androiddebugkey -destalias upload; then
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "Prepared release keystore from debug.keystore.base64."
           else
             FALLBACK_PASS="docview-release-key"
             mkdir -p "$FALLBACK_CACHE_DIR"
@@ -167,6 +161,14 @@ jobs:
           cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "release-apks/D0C View-Armv7-${APP_VERSION}.apk"
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release-apks/D0C View-Armv8-${APP_VERSION}.apk"
           cp app/build/outputs/apk/release/app-universal-release.apk "release-apks/D0C View-Universal-${APP_VERSION}.apk"
+          for apk in release-apks/*.apk; do
+            CERT_INFO=$(keytool -printcert -jarfile "$apk")
+            echo "$CERT_INFO"
+            if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+              echo "::error::Release APK $apk is signed with Android Debug certificate!"
+              exit 1
+            fi
+          done
           ls -lh release-apks/
 
       - name: Upload Separate APKs as Workflow Artifacts

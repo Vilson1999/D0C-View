@@ -193,7 +193,7 @@ object OfficeAndXmlToPdfConverter {
                     block = block,
                     userScale = userScale
                 )
-                val androidAlign = toAndroidAlignment(block.alignment)
+                val androidAlign = OfficeGraphicPdfRenderer.toAndroidAlignment(block.alignment)
                 val justify = block.alignment == DocAlignment.JUSTIFY
                 val indentLeft = block.leftIndentPt.coerceIn(0f, contentWidth * 0.4f)
                 val effectiveW = (contentWidth - indentLeft).toInt().coerceAtLeast(120)
@@ -366,12 +366,6 @@ object OfficeAndXmlToPdfConverter {
             }
         }
         return sb.ifEmpty { if (block.isBullet) "${block.bulletPrefix}${block.text}" else block.text }
-    }
-
-    private fun toAndroidAlignment(alignment: DocAlignment): Layout.Alignment = when (alignment) {
-        DocAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
-        DocAlignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
-        DocAlignment.LEFT, DocAlignment.JUSTIFY -> Layout.Alignment.ALIGN_NORMAL
     }
 
     fun convertSlidesToPdf(
@@ -550,7 +544,7 @@ object OfficeAndXmlToPdfConverter {
                             marginTop = marginTop,
                             pageBottom = pageBottom,
                             lineSpacingMult = 1.28f,
-                            alignment = toAndroidAlignment(block.alignment),
+                            alignment = OfficeGraphicPdfRenderer.toAndroidAlignment(block.alignment),
                             onNewOverflowPage = paintSlideHeader
                         )
                         if (effectiveTitle && blockIdx == 0 && state.cursorY + 12f < pageBottom) {
@@ -837,7 +831,7 @@ object OfficeAndXmlToPdfConverter {
                                 paint = paint,
                                 width = innerW,
                                 lineSpacingMult = 1.18f,
-                                alignment = toAndroidAlignment(cell?.alignment ?: DocAlignment.LEFT)
+                                alignment = OfficeGraphicPdfRenderer.toAndroidAlignment(cell?.alignment ?: DocAlignment.LEFT)
                             )
                         } else null
                         if (layout != null) {

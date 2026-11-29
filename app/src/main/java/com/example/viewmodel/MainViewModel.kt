@@ -47,7 +47,6 @@ data class HomeUiState(
     val isPullRefreshing: Boolean = false,
     val hasDocumentReadPermission: Boolean = false,
     val hasDocumentWritePermission: Boolean = false,
-    val hasFullStorageAccess: Boolean = false,
     val selectedCategory: DocType = DocType.PDF,
     val visibleDocTypes: List<DocType> = AppSettings.DEFAULT_VISIBLE_DOC_TYPES.toList(),
     val searchQuery: String = "",
@@ -238,7 +237,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isPullRefreshing = pullRefreshing,
             hasDocumentReadPermission = permissions.hasReadPermission,
             hasDocumentWritePermission = permissions.hasWritePermission,
-            hasFullStorageAccess = permissions.hasFullAccess,
             selectedCategory = effectiveCategory,
             visibleDocTypes = visibleTypes,
             searchQuery = query,
@@ -256,8 +254,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         SharingStarted.WhileSubscribed(5000),
         HomeUiState(
             hasDocumentReadPermission = _storagePermissions.value.hasReadPermission,
-            hasDocumentWritePermission = _storagePermissions.value.hasWritePermission,
-            hasFullStorageAccess = _storagePermissions.value.hasFullAccess
+            hasDocumentWritePermission = _storagePermissions.value.hasWritePermission
         )
     )
 
@@ -556,24 +553,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setShowDotFolderBadge(enabled: Boolean) {
-        viewModelScope.launch { settingsRepo.setShowDotFolderBadge(enabled) }
-    }
-
-    fun setDefaultPageViewMode(mode: PageViewMode) {
-        viewModelScope.launch { settingsRepo.setDefaultPageViewMode(mode) }
-    }
-
     fun setShowExcelGridlines(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setShowExcelGridlines(enabled) }
     }
 
     fun setShowLineNumbers(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setShowLineNumbers(enabled) }
-    }
-
-    fun setReaderFontSizeSp(sizeSp: Float) {
-        viewModelScope.launch { settingsRepo.setReaderFontSizeSp(sizeSp) }
     }
 
     fun setAutoHideReaderUi(enabled: Boolean) {
@@ -590,14 +575,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-    }
-
-    fun setOfficeRenderFormat(format: OfficeRenderFormat) {
-        viewModelScope.launch { settingsRepo.setOfficeRenderFormat(format) }
-    }
-
-    fun setReaderScreenOrientation(orientation: DocumentViewOrientation) {
-        viewModelScope.launch { settingsRepo.setReaderScreenOrientation(orientation) }
     }
 
     fun setPageViewModeForType(type: DocType, mode: PageViewMode) {
@@ -733,11 +710,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedDocIds.value = emptySet()
     }
 
-    fun getSelectedDocuments(): List<DocumentItem> {
-        val ids = _selectedDocIds.value
-        return _rawDocuments.value.filter { it.id in ids }
-    }
-
     fun findDocumentById(docId: String): DocumentItem? {
         var resolvedId = docId
         val visited = HashSet<String>()
@@ -782,9 +754,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onRenamed?.invoke(updated)
                 }
                 .onFailure { err ->
-                    if (!scanner.hasWritePermission()) {
+                    if (doc.isFilePath && !scanner.hasWritePermission()) {
                         _writePermissionRequired.tryEmit(Unit)
-                        _messages.tryEmit("Document write permission required to rename")
+                        _messages.tryEmit("Link the parent folder to rename this file")
                     } else {
                         _messages.tryEmit(err.localizedMessage ?: "Rename failed")
                     }
@@ -819,9 +791,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (deletedCount == 1) "Document deleted" else "$deletedCount documents deleted"
                 )
                 onComplete?.invoke()
-            } else if (!scanner.hasWritePermission()) {
+            } else if (docs.any { it.isFilePath } && !scanner.hasWritePermission()) {
                 _writePermissionRequired.tryEmit(Unit)
-                _messages.tryEmit("Document write permission required to delete")
+                _messages.tryEmit("Link the parent folder to delete this file")
             } else {
                 _messages.tryEmit("Unable to delete document (read-only storage)")
             }
@@ -831,7 +803,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onSafFolderPicked(uri: Uri) {
         viewModelScope.launch {
             settingsRepo.addCustomFolderUri(uri.toString())
-            scanDocuments(forceRestart = true)
+            refreshStorageAccessAndScan(userInitiated = false)
             _messages.tryEmit("Folder added to offline scanner")
         }
     }
@@ -839,7 +811,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeSafFolder(uriString: String) {
         viewModelScope.launch {
             settingsRepo.removeCustomFolderUri(uriString)
-            scanDocuments(forceRestart = true)
+            refreshStorageAccessAndScan(userInitiated = false)
         }
     }
 

@@ -55,11 +55,7 @@ object BackgroundLifecyclePolicy {
  */
 class LiteBackgroundService : Service() {
 
-    inner class LocalBinder : Binder() {
-        fun getService(): LiteBackgroundService = this@LiteBackgroundService
-    }
-
-    private val binder = LocalBinder()
+    private val binder = Binder()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hardStopRunnable = Runnable {
         isRunning = false

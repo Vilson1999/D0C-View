@@ -1,7 +1,4 @@
-# R8 / ProGuard size compression rules for D0C View
--allowaccessmodification
--repackageclasses 'o'
-
+# R8 / ProGuard optimization rules for D0C View
 # Strip verbose debug logging in release builds
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);

@@ -576,13 +576,13 @@ object OfficeGraphicPdfRenderer {
         return OfficePalette[index % OfficePalette.size]
     }
 
-    private fun toAndroidAlignment(alignment: DocAlignment): Layout.Alignment = when (alignment) {
+    internal fun toAndroidAlignment(alignment: DocAlignment): Layout.Alignment = when (alignment) {
         DocAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
         DocAlignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
         DocAlignment.LEFT, DocAlignment.JUSTIFY -> Layout.Alignment.ALIGN_NORMAL
     }
 
-    private fun decodeScaledBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {
+    internal fun decodeScaledBitmap(bytes: ByteArray, maxDimPx: Int = 4096): Bitmap? {
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

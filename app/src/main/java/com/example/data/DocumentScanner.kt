@@ -1,16 +1,13 @@
 package com.example.data
 
-import android.Manifest
 import android.content.ContentUris
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.example.model.AppSettings
 import com.example.model.DocType
@@ -39,42 +36,16 @@ data class DocumentStoragePermissions(
 class DocumentScanner(private val context: Context) {
 
     fun getStoragePermissions(): DocumentStoragePermissions {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val isManager = Environment.isExternalStorageManager()
-            val hasLegacyRead = Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2 &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.READ_EXTERNAL_STORAGE
-                ) == PackageManager.PERMISSION_GRANTED
-            DocumentStoragePermissions(
-                hasReadPermission = isManager || hasLegacyRead,
-                hasWritePermission = isManager
-            )
-        } else {
-            val hasRead = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
-            val hasWrite = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
-            }
-            DocumentStoragePermissions(
-                hasReadPermission = hasRead,
-                hasWritePermission = hasWrite
-            )
-        }
+        val hasPersistedSaf = runCatching {
+            context.contentResolver.persistedUriPermissions.isNotEmpty()
+        }.getOrDefault(false)
+        return DocumentStoragePermissions(
+            hasReadPermission = true,
+            hasWritePermission = hasPersistedSaf
+        )
     }
 
-    fun hasReadPermission(): Boolean = getStoragePermissions().hasReadPermission
-
     fun hasWritePermission(): Boolean = getStoragePermissions().hasWritePermission
-
-    fun hasFullStorageAccess(): Boolean = getStoragePermissions().hasFullAccess
 
     suspend fun scanAllDocuments(settings: AppSettings): List<DocumentItem> =
         streamScanAllDocuments(settings).last().documents
@@ -504,14 +475,14 @@ class DocumentScanner(private val context: Context) {
                     require(oldFile.exists()) { "File no longer exists" }
                     val isAppPrivate = oldFile.absolutePath.startsWith(context.filesDir.absolutePath) ||
                         oldFile.absolutePath.startsWith(context.cacheDir.absolutePath)
-                    if (!isAppPrivate && !hasWritePermission()) {
-                        error("Document write permission is required to rename files")
+                    if (!isAppPrivate && !oldFile.canWrite()) {
+                        error("Link the parent folder in Settings to rename this file")
                     }
                     val parentDir = oldFile.parentFile ?: error("Invalid parent folder")
                     val newFile = File(parentDir, finalName)
                     require(!newFile.exists()) { "A file named \"$finalName\" already exists" }
                     val renamed = oldFile.renameTo(newFile)
-                    require(renamed) { "Could not rename file (write permission required)" }
+                    require(renamed) { "Could not rename file; link its folder via Add Folder" }
 
                     renamedItem(
                         doc = doc,
@@ -568,7 +539,7 @@ class DocumentScanner(private val context: Context) {
                 val file = File(doc.path)
                 val isAppPrivate = file.absolutePath.startsWith(context.filesDir.absolutePath) ||
                     file.absolutePath.startsWith(context.cacheDir.absolutePath)
-                if (!isAppPrivate && !hasWritePermission()) {
+                if (!isAppPrivate && !file.canWrite()) {
                     return@runCatching false
                 }
                 file.delete()

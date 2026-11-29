@@ -471,23 +471,12 @@ class DocumentParser(private val context: Context) {
         val origSumVariant = "${sumVariant}_orig_a4"
         val accessible = isSourceAccessible(doc)
 
-        if (accessible && renderFormat == OfficeRenderFormat.PDF && cachedPdf.isFile && cachedPdf.length() > 0L) {
-            val cachedSummary = cacheManager.getMemorySummary(doc, sumVariant)
-                ?: cacheManager.loadDiskSummary(doc, sumVariant)
-            if (cachedSummary != null) {
-                cachedPdf.setLastModified(System.currentTimeMillis())
-                return openConvertedPdf(cachedPdf, sessionKey, cachedSummary)
-            }
-        }
-
-        if (accessible && renderFormat == OfficeRenderFormat.ORIGINAL) {
-            (cacheManager.getMemoryParsed(doc, origVariantTag)
-                ?: cacheManager.loadDiskParsed(doc, origVariantTag))?.let { cached ->
-                if (cached is ParsedDocument.Word) {
-                    cached.summary?.let { cacheManager.putMemorySummary(doc, it, origSumVariant) }
-                    return cached
-                }
-            }
+        if (renderFormat == OfficeRenderFormat.PDF) {
+            findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
+        } else {
+            findCachedOriginal<ParsedDocument.Word>(doc, accessible, origVariantTag, origSumVariant) {
+                it.summary
+            }?.let { return it }
         }
 
         val bytes = readBytesBounded(doc)
@@ -707,23 +696,12 @@ class DocumentParser(private val context: Context) {
         val origSumVariant = "${sumVariant}_orig_a4"
         val accessible = isSourceAccessible(doc)
 
-        if (accessible && renderFormat == OfficeRenderFormat.PDF && cachedPdf.isFile && cachedPdf.length() > 0L) {
-            val cachedSummary = cacheManager.getMemorySummary(doc, sumVariant)
-                ?: cacheManager.loadDiskSummary(doc, sumVariant)
-            if (cachedSummary != null) {
-                cachedPdf.setLastModified(System.currentTimeMillis())
-                return openConvertedPdf(cachedPdf, sessionKey, cachedSummary)
-            }
-        }
-
-        if (accessible && renderFormat == OfficeRenderFormat.ORIGINAL) {
-            (cacheManager.getMemoryParsed(doc, origVariantTag)
-                ?: cacheManager.loadDiskParsed(doc, origVariantTag))?.let { cached ->
-                if (cached is ParsedDocument.Slides) {
-                    cached.summary?.let { cacheManager.putMemorySummary(doc, it, origSumVariant) }
-                    return cached
-                }
-            }
+        if (renderFormat == OfficeRenderFormat.PDF) {
+            findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
+        } else {
+            findCachedOriginal<ParsedDocument.Slides>(doc, accessible, origVariantTag, origSumVariant) {
+                it.summary
+            }?.let { return it }
         }
 
         val bytes = readBytesBounded(doc)
@@ -936,23 +914,12 @@ class DocumentParser(private val context: Context) {
         val origSumVariant = "${sumVariant}_orig_a4"
         val accessible = isSourceAccessible(doc)
 
-        if (accessible && renderFormat == OfficeRenderFormat.PDF && cachedPdf.isFile && cachedPdf.length() > 0L) {
-            val cachedSummary = cacheManager.getMemorySummary(doc, sumVariant)
-                ?: cacheManager.loadDiskSummary(doc, sumVariant)
-            if (cachedSummary != null) {
-                cachedPdf.setLastModified(System.currentTimeMillis())
-                return openConvertedPdf(cachedPdf, sessionKey, cachedSummary)
-            }
-        }
-
-        if (accessible && renderFormat == OfficeRenderFormat.ORIGINAL) {
-            (cacheManager.getMemoryParsed(doc, origVariantTag)
-                ?: cacheManager.loadDiskParsed(doc, origVariantTag))?.let { cached ->
-                if (cached is ParsedDocument.Spreadsheet) {
-                    cached.summary?.let { cacheManager.putMemorySummary(doc, it, origSumVariant) }
-                    return cached
-                }
-            }
+        if (renderFormat == OfficeRenderFormat.PDF) {
+            findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
+        } else {
+            findCachedOriginal<ParsedDocument.Spreadsheet>(doc, accessible, origVariantTag, origSumVariant) {
+                it.summary
+            }?.let { return it }
         }
 
         val bytes = readBytesBounded(doc)
@@ -1129,29 +1096,16 @@ class DocumentParser(private val context: Context) {
         val textCacheKey = "text$orientSuffix"
         val accessible = isSourceAccessible(doc)
 
-        if (accessible && renderFormat == OfficeRenderFormat.PDF && cachedPdf.isFile && cachedPdf.length() > 0L) {
-            val cachedSummary = cacheManager.getMemorySummary(doc, sumVariant)
-                ?: cacheManager.loadDiskSummary(doc, sumVariant)
-            if (cachedSummary != null) {
-                cachedPdf.setLastModified(System.currentTimeMillis())
-                return openConvertedPdf(cachedPdf, sessionKey, cachedSummary)
-            }
+        if (renderFormat == OfficeRenderFormat.PDF) {
+            findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
         }
 
-        if (accessible && renderFormat == OfficeRenderFormat.ORIGINAL) {
-            (cacheManager.getMemoryParsed(doc, textCacheKey)
-                ?: cacheManager.loadDiskParsed(doc, textCacheKey))?.let { cached ->
-                if (cached is ParsedDocument.PlainText) {
-                    cached.summary?.let { cacheManager.putMemorySummary(doc, it, sumVariant) }
-                    return cached
-                }
-            }
+        val cachedOriginal = findCachedOriginal<ParsedDocument.PlainText>(
+            doc, accessible, textCacheKey, sumVariant
+        ) { it.summary }
+        if (renderFormat == OfficeRenderFormat.ORIGINAL && cachedOriginal != null) {
+            return cachedOriginal
         }
-
-        val cachedOriginal = if (accessible) {
-            (cacheManager.getMemoryParsed(doc, textCacheKey)
-                ?: cacheManager.loadDiskParsed(doc, textCacheKey)) as? ParsedDocument.PlainText
-        } else null
 
         val plainParsed = if (cachedOriginal != null) {
             cachedOriginal
@@ -1246,5 +1200,34 @@ class DocumentParser(private val context: Context) {
             val decoded = String(bytes, charset).removePrefix("\uFEFF")
             if (truncated) "$decoded\n\n… [Preview truncated at 4 MB for smooth scrolling]" else decoded
         }
+    }
+
+    private fun findCachedPdf(
+        doc: DocumentItem,
+        accessible: Boolean,
+        cachedPdf: File,
+        sumVariant: String,
+        sessionKey: String
+    ): ParsedDocument? {
+        if (!accessible || !cachedPdf.isFile || cachedPdf.length() <= 0L) return null
+        val cachedSummary = cacheManager.getMemorySummary(doc, sumVariant)
+            ?: cacheManager.loadDiskSummary(doc, sumVariant)
+            ?: return null
+        cachedPdf.setLastModified(System.currentTimeMillis())
+        return openConvertedPdf(cachedPdf, sessionKey, cachedSummary)
+    }
+
+    private inline fun <reified T : ParsedDocument> findCachedOriginal(
+        doc: DocumentItem,
+        accessible: Boolean,
+        variantTag: String,
+        sumVariant: String,
+        extractSummary: (T) -> OfficeContentSummary?
+    ): T? {
+        if (!accessible) return null
+        val cached = (cacheManager.getMemoryParsed(doc, variantTag)
+            ?: cacheManager.loadDiskParsed(doc, variantTag)) as? T ?: return null
+        extractSummary(cached)?.let { cacheManager.putMemorySummary(doc, it, sumVariant) }
+        return cached
     }
 }

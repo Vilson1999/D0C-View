@@ -12,13 +12,11 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -55,7 +53,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -127,7 +124,6 @@ import com.example.ui.components.DocumentInfoSheet
 import com.example.ui.components.EmptyDocumentsIllustration
 import com.example.ui.components.RenameDocumentDialog
 import com.example.ui.components.SortOptionsSheet
-import com.example.ui.components.StoragePermissionDialog
 import com.example.ui.components.TopBarActionButton
 import com.example.ui.components.TopBarSearchField
 import com.example.ui.theme.AppMotion
@@ -138,6 +134,7 @@ import com.example.ui.theme.LocalMaterialUiEnabled
 import com.example.ui.theme.NavigationBarSideBackdrop
 import com.example.ui.theme.SyncSystemBarsAppearance
 import com.example.ui.theme.SystemBarContrastPolicy
+import com.example.ui.theme.TopBarPillShape
 import com.example.ui.theme.bouncyPressScale
 import com.example.viewmodel.HomeUiState
 import kotlin.math.absoluteValue
@@ -198,7 +195,7 @@ fun HomeScreen(
     onRequestStorageAccess: () -> Unit,
     onPullRefresh: () -> Unit,
     onShowAllDocTypes: () -> Unit,
-    suppressPermissionDialog: Boolean = false,
+    isHiddenBehindSplash: Boolean = false,
     syncSystemBars: Boolean = true
 ) {
     val context = LocalContext.current
@@ -279,7 +276,7 @@ fun HomeScreen(
         animationSpec = AppMotionPolicy.smoothTween(animationsEnabled, 240),
         label = "homeBottomBarColor"
     )
-    if (syncSystemBars && !suppressPermissionDialog) {
+    if (syncSystemBars && !isHiddenBehindSplash) {
         SyncSystemBarsAppearance(
             statusBarColor = statusBarColor,
             navigationBarColor = bottomBarColor
@@ -384,13 +381,12 @@ fun HomeScreen(
 
     // Dialog & sheet state
     var showSortSheet by remember { mutableStateOf(false) }
-    var permissionDialogDismissed by rememberSaveable { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DocumentItem?>(null) }
     var deleteTargets by remember { mutableStateOf<List<DocumentItem>?>(null) }
     var infoTargets by remember { mutableStateOf<List<DocumentItem>?>(null) }
 
     // Wait up to 5 seconds showing big loading circle before showing the "No documents found" logo
-    val isHomeVisible = !suppressPermissionDialog
+    val isHomeVisible = !isHiddenBehindSplash
     var emptyWaitElapsed by rememberSaveable { mutableStateOf(false) }
     var wasAccessGrantScanning by remember { mutableStateOf(false) }
 
@@ -600,7 +596,6 @@ fun HomeScreen(
             }
         }
     ) { innerPadding ->
-        val showPermissionBanner = !uiState.hasFullStorageAccess && permissionDialogDismissed && !uiState.isSelectionMode
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -615,25 +610,6 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AnimatedVisibility(
-                    visible = showPermissionBanner,
-                    enter = if (animationsEnabled) expandVertically() + fadeIn() else EnterTransition.None,
-                    exit = if (animationsEnabled) shrinkVertically() + fadeOut() else ExitTransition.None
-                ) {
-                    StoragePermissionBannerCard(
-                        hasReadPermission = uiState.hasDocumentReadPermission,
-                        hasWritePermission = uiState.hasDocumentWritePermission,
-                        onGrantClick = onRequestStorageAccess,
-                        modifier = Modifier
-                            .widthIn(max = 720.dp)
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = if (visibleTypes.isNotEmpty() && pillsVisible) 50.dp else 4.dp,
-                                bottom = 4.dp
-                            )
-                    )
-                }
 
                 if (visibleTypes.isEmpty()) {
                     AllDocTypesHiddenState(
@@ -747,7 +723,9 @@ fun HomeScreen(
                                         ) {
                                             EmptyCategoryState(
                                                 docType = pageType,
-                                                isSearching = uiState.searchQuery.isNotBlank()
+                                                isSearching = uiState.searchQuery.isNotBlank(),
+                                                showAddFolderAction = uiState.settings.customFolderUris.isEmpty(),
+                                                onAddFolderClick = onRequestStorageAccess
                                             )
                                         }
                                     }
@@ -759,7 +737,7 @@ fun HomeScreen(
                                     contentPadding = PaddingValues(
                                         start = 16.dp,
                                         end = 16.dp,
-                                        top = if (showPermissionBanner) 8.dp else 50.dp,
+                                        top = 50.dp,
                                         bottom = 10.dp
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -870,13 +848,6 @@ fun HomeScreen(
             onDismiss = { infoTargets = null }
         )
     }
-
-    if (!suppressPermissionDialog && !uiState.hasFullStorageAccess && !permissionDialogDismissed) {
-        StoragePermissionDialog(
-            onAllow = onRequestStorageAccess,
-            onDismiss = { permissionDialogDismissed = true }
-        )
-    }
     }
 }
 
@@ -945,7 +916,7 @@ private fun HomeTopBar(
                     onClose = onCloseSearch,
                     inputTestTag = "search_input",
                     closeTestTag = "topbar_search_close_button",
-                    shape = if (usePillTopBar) CircleShape else RoundedCornerShape(14.dp),
+                    shape = if (usePillTopBar) TopBarPillShape else RoundedCornerShape(14.dp),
                     accentColor = accentColor,
                     height = if (usePillTopBar) 58.dp else 48.dp
                 )
@@ -1082,7 +1053,7 @@ private fun HomeTopBar(
                         .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)
                 ) {
                     Surface(
-                        shape = CircleShape,
+                        shape = TopBarPillShape,
                         color = pillColor,
                         border = if (showPillBorder) {
                             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1202,7 +1173,7 @@ private fun SelectionTopBar(
                 .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)
         ) {
             Surface(
-                shape = CircleShape,
+                shape = TopBarPillShape,
                 color = pillColor,
                 contentColor = contentColor,
                 border = if (showPillBorder) {
@@ -1392,7 +1363,9 @@ private fun BottomToolbarAction(
 @Composable
 private fun EmptyCategoryState(
     docType: DocType,
-    isSearching: Boolean
+    isSearching: Boolean,
+    showAddFolderAction: Boolean = false,
+    onAddFolderClick: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -1421,6 +1394,25 @@ private fun EmptyCategoryState(
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center
             )
+            if (!isSearching && showAddFolderAction) {
+                val addFolderInteraction = remember { MutableInteractionSource() }
+                OutlinedButton(
+                    onClick = onAddFolderClick,
+                    interactionSource = addFolderInteraction,
+                    modifier = Modifier
+                        .bouncyPressScale(addFolderInteraction, pressedScale = 0.92f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("home_add_folder_button")
+                ) {
+                    Icon(
+                        imageVector = AppIcons.createNewFolder(),
+                        contentDescription = null,
+                        modifier = Modifier.size(AppIcons.scaledSize(18.dp))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.grant_storage_button))
+                }
+            }
         }
     }
 }
@@ -1484,73 +1476,6 @@ private fun AllDocTypesHiddenState(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Settings")
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StoragePermissionBannerCard(
-    hasReadPermission: Boolean,
-    hasWritePermission: Boolean,
-    onGrantClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("home_storage_permission_banner")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                modifier = Modifier.size(38.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = AppIcons.folderOpen(),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(AppIcons.scaledSize(20.dp))
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.grant_storage_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Read: ${if (hasReadPermission) "Granted" else "Needed"} • Write: ${if (hasWritePermission) "Granted" else "Needed"}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            val grantInteraction = remember { MutableInteractionSource() }
-            Button(
-                onClick = onGrantClick,
-                interactionSource = grantInteraction,
-                modifier = Modifier
-                    .bouncyPressScale(grantInteraction, pressedScale = 0.92f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("home_grant_storage_button")
-            ) {
-                Text(stringResource(R.string.grant_storage_button))
             }
         }
     }

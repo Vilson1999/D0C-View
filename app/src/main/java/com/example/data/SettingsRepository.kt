@@ -181,14 +181,6 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SCAN_DOT_FOLDERS] = enabled }
     }
 
-    suspend fun setShowDotFolderBadge(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_DOT_FOLDER_BADGE] = enabled }
-    }
-
-    suspend fun setDefaultPageViewMode(mode: PageViewMode) {
-        context.dataStore.edit { it[Keys.DEFAULT_PAGE_VIEW_MODE] = mode.name }
-    }
-
     suspend fun setSortOption(option: SortOption) {
         context.dataStore.edit { it[Keys.SORT_OPTION] = option.name }
     }
@@ -201,24 +193,12 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_LINE_NUMBERS] = enabled }
     }
 
-    suspend fun setReaderFontSizeSp(sizeSp: Float) {
-        context.dataStore.edit { it[Keys.READER_FONT_SIZE_SP] = sizeSp.coerceIn(11f, 24f) }
-    }
-
     suspend fun setAutoHideReaderUi(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_HIDE_READER_UI] = enabled }
     }
 
     suspend fun setAutoCleanRenderCache(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_CLEAN_RENDER_CACHE] = enabled }
-    }
-
-    suspend fun setOfficeRenderFormat(format: OfficeRenderFormat) {
-        context.dataStore.edit { it[Keys.OFFICE_RENDER_FORMAT] = format.name }
-    }
-
-    suspend fun setReaderScreenOrientation(orientation: DocumentViewOrientation) {
-        context.dataStore.edit { it[Keys.READER_SCREEN_ORIENTATION] = orientation.name }
     }
 
     suspend fun setPdfPageViewMode(mode: PageViewMode) {

@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.Process
 import com.example.service.BackgroundLifecyclePolicy
 import com.example.service.LiteBackgroundService
 import java.lang.ref.WeakReference
@@ -54,15 +53,8 @@ class DocViewApplication : Application(), Application.ActivityLifecycleCallbacks
         performBackgroundIdleStop()
     }
 
-    private val processExitRunnable = Runnable {
-        if (startedActivityCount <= 0) {
-            Process.killProcess(Process.myPid())
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
-        instance = this
         LiteBackgroundService.onTaskRemovedCallback = {
             performTaskRemovedCleanup()
         }
@@ -182,7 +174,6 @@ class DocViewApplication : Application(), Application.ActivityLifecycleCallbacks
                 runCatching { activity.finishAndRemoveTask() }
             }
         }
-        mainHandler.postDelayed(processExitRunnable, 120L)
     }
 
     private fun scheduleBackgroundClose() {
@@ -192,7 +183,6 @@ class DocViewApplication : Application(), Application.ActivityLifecycleCallbacks
 
     private fun cancelScheduledClose() {
         mainHandler.removeCallbacks(backgroundCloseRunnable)
-        mainHandler.removeCallbacks(processExitRunnable)
     }
 
     private fun performBackgroundIdleStop() {
@@ -210,8 +200,6 @@ class DocViewApplication : Application(), Application.ActivityLifecycleCallbacks
     }
 
     companion object {
-        @Volatile
-        private var instance: DocViewApplication? = null
         private val activeWorkCount = AtomicInteger(0)
         private val closeListeners = CopyOnWriteArraySet<() -> Unit>()
         private val lowBackgroundListeners = CopyOnWriteArraySet<() -> Unit>()

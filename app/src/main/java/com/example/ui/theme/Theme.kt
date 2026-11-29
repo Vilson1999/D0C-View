@@ -216,6 +216,8 @@ private val ClassicLightColorScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF)
 )
 
+val TopBarPillShape = RoundedCornerShape(16.dp)
+
 private val MaterialAppShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(12.dp),

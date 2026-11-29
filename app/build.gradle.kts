@@ -86,10 +86,10 @@ android {
   }
   packaging {
     dex {
-      useLegacyPackaging = true
+      useLegacyPackaging = false
     }
     jniLibs {
-      useLegacyPackaging = true
+      useLegacyPackaging = false
       excludes += setOf("**/x86/**", "**/x86_64/**")
     }
     resources {

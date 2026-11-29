@@ -1,9 +1,7 @@
 package com.example.data
 
 import org.xmlpull.v1.XmlPullParser
-import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
-import java.util.zip.ZipInputStream
 
 /**
  * Full offline OOXML Word (.docx) & Word XML package parser preserving:
@@ -71,26 +69,7 @@ object OoxmlDocumentParser {
         parseDocxWithLayout(bytes).blocks
 
     fun parseDocxWithLayout(bytes: ByteArray): WordDocumentData {
-        val parts = LinkedHashMap<String, ByteArray>()
-        var totalRead = 0L
-        val maxTotal = 28L * 1024L * 1024L
-
-        runCatching {
-            ZipInputStream(BufferedInputStream(ByteArrayInputStream(bytes))).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val data = zis.readBytes()
-                        totalRead += data.size
-                        if (totalRead <= maxTotal) {
-                            parts[entry.name.trimStart('/').lowercase()] = data
-                        }
-                    }
-                    entry = zis.nextEntry
-                }
-            }
-        }
-
+        val parts = OfficeXmlFormatParser.unzipOoxmlEntries(bytes, maxTotalBytes = 28L * 1024L * 1024L)
         return parseWordPackageMapWithLayout(parts)
     }
 
@@ -107,9 +86,10 @@ object OoxmlDocumentParser {
             ?: parts.entries.firstOrNull { it.key.endsWith("/document.xml") }?.value
             ?: return WordDocumentData(emptyList())
 
-        val rels = parseRelationships(
+        val rels = OfficeXmlFormatParser.parseOoxmlRelationships(
             parts["word/_rels/document.xml.rels"]
-                ?: parts.entries.firstOrNull { it.key.endsWith("document.xml.rels") }?.value
+                ?: parts.entries.firstOrNull { it.key.endsWith("document.xml.rels") }?.value,
+            baseDir = "word/"
         )
         val styles = parseStylesXml(
             parts["word/styles.xml"]
@@ -196,39 +176,6 @@ object OoxmlDocumentParser {
             topTwips?.let { if (it >= 0f) layout.marginTopPt = it / 20f }
             bottomTwips?.let { if (it >= 0f) layout.marginBottomPt = it / 20f }
             layout.hasMargins = true
-        }
-    }
-
-    private fun parseRelationships(relsBytes: ByteArray?): Map<String, String> {
-        if (relsBytes == null) return emptyMap()
-        val rels = HashMap<String, String>()
-        runCatching {
-            val parser = OfficeXmlFormatParser.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-            parser.setInput(ByteArrayInputStream(relsBytes), "UTF-8")
-            var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && (parser.name ?: "").endsWith("Relationship")) {
-                    val id = parser.getAttributeValue(null, "Id")
-                    val target = parser.getAttributeValue(null, "Target")
-                    if (!id.isNullOrBlank() && !target.isNullOrBlank()) {
-                        val normalized = normalizeWordTarget(target)
-                        rels[id] = normalized
-                    }
-                }
-                event = parser.next()
-            }
-        }
-        return rels
-    }
-
-    private fun normalizeWordTarget(target: String): String {
-        val clean = target.trim().replace('\\', '/')
-        return when {
-            clean.startsWith("/") -> clean.trimStart('/').lowercase()
-            clean.startsWith("../") -> clean.removePrefix("../").lowercase()
-            clean.startsWith("word/", ignoreCase = true) -> clean.lowercase()
-            else -> "word/${clean.lowercase()}"
         }
     }
 
@@ -843,11 +790,8 @@ object OoxmlDocumentParser {
         parts: Map<String, ByteArray>,
         rels: Map<String, String>
     ): ByteArray? {
-        if (relId.isNullOrBlank()) return null
-        val target = rels[relId] ?: return null
-        parts[target]?.let { return it }
-        val fileName = target.substringAfterLast('/')
-        return parts.entries.firstOrNull { it.key.endsWith("/$fileName") }?.value
+        val target = relId?.takeIf { it.isNotBlank() }?.let { rels[it] } ?: return null
+        return OfficeXmlFormatParser.resolveOoxmlPartBytes(target, parts)
     }
 
     private fun parseAlignment(value: String?): DocAlignment = when (value?.lowercase()) {

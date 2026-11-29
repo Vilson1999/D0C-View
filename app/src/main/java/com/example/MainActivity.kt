@@ -1,7 +1,7 @@
 package com.example
 
-import android.Manifest
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Intent
 import android.database.ContentObserver
 import android.net.Uri
@@ -22,7 +22,6 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -225,35 +223,11 @@ private fun DocVaultApp(
         }
     }
 
-    var legacyStoragePermissionRequested by rememberSaveable { mutableStateOf(false) }
-
-    val legacyPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        viewModel.refreshStorageAccessAndScan()
-    }
-
-    val manageAllFilesLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        viewModel.refreshStorageAccessAndScan()
-    }
-
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            val readWriteFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, readWriteFlags)
-            }.onFailure {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
-            }
+            takePersistableReadOrWritePermission(context.contentResolver, uri)
             viewModel.onSafFolderPicked(uri)
         }
     }
@@ -262,58 +236,13 @@ private fun DocVaultApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val readWriteFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, readWriteFlags)
-            }.onFailure {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
-            }
+            takePersistableReadOrWritePermission(context.contentResolver, uri)
             viewModel.onImportedFilePicked(uri)
         }
     }
 
     val requestStorageAccess: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                data = Uri.parse("package:${context.packageName}")
-            }
-            runCatching {
-                manageAllFilesLauncher.launch(intent)
-            }.onFailure {
-                manageAllFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }
-        } else {
-            val permanentlyDenied = legacyStoragePermissionRequested &&
-                !uiState.hasFullStorageAccess &&
-                activity != null &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(
-                    activity,
-                    Manifest.permission.READ_EXTERNAL_STORAGE
-                ) &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(
-                    activity,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                )
-            if (permanentlyDenied) {
-                val appSettingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                }
-                manageAllFilesLauncher.launch(appSettingsIntent)
-            } else {
-                legacyStoragePermissionRequested = true
-                legacyPermissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.READ_EXTERNAL_STORAGE,
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    )
-                )
-            }
-        }
+        folderPickerLauncher.launch(null)
     }
 
     LaunchedEffect(Unit) {
@@ -440,7 +369,7 @@ private fun DocVaultApp(
                         onRequestStorageAccess = requestStorageAccess,
                         onPullRefresh = viewModel::pullToRefreshDocuments,
                         onShowAllDocTypes = { viewModel.setAllDocTypesVisible(true) },
-                        suppressPermissionDialog = showAppOpenLoading,
+                        isHiddenBehindSplash = showAppOpenLoading,
                         syncSystemBars = !showAppOpenLoading && currentRoute == ROUTE_HOME
                     )
                 }
@@ -484,7 +413,6 @@ private fun DocVaultApp(
                             onSavePageViewMode = viewModel::setPageViewModeForType,
                             onSaveRenderFormat = viewModel::setRenderFormatForType,
                             onSaveDocumentOrientation = viewModel::setViewOrientationForType,
-                            onSaveReaderScreenOrientation = viewModel::setReaderScreenOrientation,
                             onSaveOrgZoomScale = viewModel::setOrgZoomScaleForType,
                             syncSystemBars = !showAppOpenLoading && currentRoute == ROUTE_VIEWER
                         )
@@ -497,7 +425,6 @@ private fun DocVaultApp(
                         isDarkTheme = isDarkTheme,
                         hasReadPermission = uiState.hasDocumentReadPermission,
                         hasWritePermission = uiState.hasDocumentWritePermission,
-                        hasFullStorageAccess = uiState.hasFullStorageAccess,
                         dotFolderDocCount = uiState.dotFolderDocCount,
                         countsByType = uiState.rawCountsByType,
                         cacheSizeBytes = uiState.cacheSizeBytes,
@@ -573,6 +500,20 @@ private fun DocVaultApp(
                     syncSystemBars = showAppOpenLoading
                 )
             }
+        }
+    }
+}
+
+private fun takePersistableReadOrWritePermission(contentResolver: ContentResolver, uri: Uri) {
+    val readWriteFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    runCatching {
+        contentResolver.takePersistableUriPermission(uri, readWriteFlags)
+    }.onFailure {
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
         }
     }
 }
