@@ -16,6 +16,7 @@ import com.example.model.DocumentItem
 import com.example.model.DocumentViewOrientation
 import com.example.model.OfficeRenderFormat
 import com.example.model.PageViewMode
+import com.example.model.PdfRenderQuality
 import com.example.model.SortOption
 import com.example.model.ThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -610,6 +611,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepo.setPdfDoubleTapZoom(zoom) }
     }
 
+    fun setPdfRenderQuality(quality: PdfRenderQuality) {
+        viewModelScope.launch { settingsRepo.setPdfRenderQuality(quality) }
+    }
+
+    fun setPdfRememberLastPage(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setPdfRememberLastPage(enabled) }
+    }
+
+    fun setPdfKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setPdfKeepScreenOn(enabled) }
+    }
+
     fun setDocxRenderFormat(format: OfficeRenderFormat) {
         viewModelScope.launch { settingsRepo.setDocxRenderFormat(format) }
     }
@@ -624,6 +637,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDocxFontSizeSp(sizeSp: Float) {
         viewModelScope.launch { settingsRepo.setDocxFontSizeSp(sizeSp) }
+    }
+
+    fun setDocxLineSpacing(spacing: Float) {
+        viewModelScope.launch { settingsRepo.setDocxLineSpacing(spacing) }
+    }
+
+    fun setDocxJustifyText(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDocxJustifyText(enabled) }
+    }
+
+    fun setDocxDarkPaperInDarkMode(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDocxDarkPaperInDarkMode(enabled) }
     }
 
     fun setXlsxRenderFormat(format: OfficeRenderFormat) {
@@ -642,6 +667,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepo.setXlsxFontSizeSp(sizeSp) }
     }
 
+    fun setXlsxWrapCellText(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setXlsxWrapCellText(enabled) }
+    }
+
+    fun setXlsxHighlightHeaderRow(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setXlsxHighlightHeaderRow(enabled) }
+    }
+
+    fun setXlsxAlternateRowShading(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setXlsxAlternateRowShading(enabled) }
+    }
+
     fun setPptRenderFormat(format: OfficeRenderFormat) {
         viewModelScope.launch { settingsRepo.setPptRenderFormat(format) }
     }
@@ -656,6 +693,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowPptSpeakerNotes(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setShowPptSpeakerNotes(enabled) }
+    }
+
+    fun setPptFontSizeSp(sizeSp: Float) {
+        viewModelScope.launch { settingsRepo.setPptFontSizeSp(sizeSp) }
+    }
+
+    fun setPptShowSlideNumbers(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setPptShowSlideNumbers(enabled) }
+    }
+
+    fun setPptKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setPptKeepScreenOn(enabled) }
     }
 
     fun setTextRenderFormat(format: OfficeRenderFormat) {
@@ -680,6 +729,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTextFontSizeSp(sizeSp: Float) {
         viewModelScope.launch { settingsRepo.setTextFontSizeSp(sizeSp) }
+    }
+
+    fun setTextTabSize(tabSize: Int) {
+        viewModelScope.launch { settingsRepo.setTextTabSize(tabSize) }
+    }
+
+    fun setTextLineSpacing(spacing: Float) {
+        viewModelScope.launch { settingsRepo.setTextLineSpacing(spacing) }
+    }
+
+    fun setTextLinesPerPage(linesPerPage: Int) {
+        viewModelScope.launch { settingsRepo.setTextLinesPerPage(linesPerPage) }
     }
 
     fun setDocTypeVisible(type: DocType, visible: Boolean) {

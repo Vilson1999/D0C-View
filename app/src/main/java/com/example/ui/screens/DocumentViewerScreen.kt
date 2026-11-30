@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -79,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,7 +144,9 @@ import com.example.ui.theme.NavigationBarSideBackdrop
 import com.example.ui.theme.SyncSystemBarsAppearance
 import com.example.ui.theme.SystemBarContrastPolicy
 import kotlin.math.absoluteValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun DocumentViewerScreen(
@@ -161,6 +165,7 @@ fun DocumentViewerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val scope = rememberCoroutineScope()
     val parser = remember(context) { DocumentParser(context) }
 
     var currentDoc by remember(document.id) { mutableStateOf(document) }
@@ -228,11 +233,11 @@ fun DocumentViewerScreen(
     }
 
     val parseKey = when (currentDoc.type) {
-        DocType.DOC -> "${currentDoc.id}|${currentDoc.uriString}|${settings.docxFontSizeSp.toInt()}|${activeRenderFormat.name}|${documentOrientation.name}"
-        DocType.EXCEL -> "${currentDoc.id}|${currentDoc.uriString}|${settings.xlsxFontSizeSp.toInt()}|${settings.showExcelGridlines}|${activeRenderFormat.name}|${documentOrientation.name}"
-        DocType.PPT -> "${currentDoc.id}|${currentDoc.uriString}|${settings.showPptSpeakerNotes}|${activeRenderFormat.name}|${documentOrientation.name}"
-        DocType.TEXT -> "${currentDoc.id}|${currentDoc.uriString}|${settings.textFontSizeSp.toInt()}|${settings.showLineNumbers}|${settings.textWordWrap}|${settings.textMonospace}|${activeRenderFormat.name}|${documentOrientation.name}"
-        DocType.PDF -> "${currentDoc.id}|${currentDoc.uriString}|${documentOrientation.name}"
+        DocType.DOC -> "${currentDoc.id}|${currentDoc.uriString}|${settings.docxFontSizeSp.toInt()}|${(settings.docxLineSpacing * 100f).toInt()}|${settings.docxJustifyText}|${activeRenderFormat.name}|${documentOrientation.name}"
+        DocType.EXCEL -> "${currentDoc.id}|${currentDoc.uriString}|${settings.xlsxFontSizeSp.toInt()}|${settings.showExcelGridlines}|${settings.xlsxWrapCellText}|${settings.xlsxHighlightHeaderRow}|${settings.xlsxAlternateRowShading}|${activeRenderFormat.name}|${documentOrientation.name}"
+        DocType.PPT -> "${currentDoc.id}|${currentDoc.uriString}|${settings.showPptSpeakerNotes}|${settings.pptFontSizeSp.toInt()}|${settings.pptShowSlideNumbers}|${activeRenderFormat.name}|${documentOrientation.name}"
+        DocType.TEXT -> "${currentDoc.id}|${currentDoc.uriString}|${settings.textFontSizeSp.toInt()}|${settings.showLineNumbers}|${settings.textWordWrap}|${settings.textMonospace}|${settings.textTabSize}|${(settings.textLineSpacing * 100f).toInt()}|${settings.textLinesPerPage}|${activeRenderFormat.name}|${documentOrientation.name}"
+        DocType.PDF -> "${currentDoc.id}|${currentDoc.uriString}|${documentOrientation.name}|${settings.pdfRememberLastPage}"
     }
 
     LaunchedEffect(parseKey) {
@@ -309,6 +314,19 @@ fun DocumentViewerScreen(
     DisposableEffect(activity) {
         onDispose {
             activity?.requestedOrientation = ScreenOrientationPolicy.resolveSensorFollowOrientation()
+        }
+    }
+
+    val keepScreenOn = settings.keepScreenOnFor(currentDoc.type)
+    DisposableEffect(activity, keepScreenOn) {
+        val window = activity?.window
+        if (keepScreenOn && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (keepScreenOn && window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 
@@ -394,7 +412,7 @@ fun DocumentViewerScreen(
                         is ParsedDocument.Word -> "word_${currentDoc.id}_${documentOrientation.name}"
                         is ParsedDocument.Slides -> "slides_${currentDoc.id}_${documentOrientation.name}"
                         is ParsedDocument.Spreadsheet -> "sheet_${currentDoc.id}_${documentOrientation.name}"
-                        is ParsedDocument.PlainText -> "text_${currentDoc.id}_${activeRenderFormat.name}_${documentOrientation.name}"
+                        is ParsedDocument.PlainText -> "text_${currentDoc.id}_${activeRenderFormat.name}_${documentOrientation.name}_${settings.textLinesPerPage}"
                     }
                 },
                 transitionSpec = { AppMotion.smoothRevealTransform(animationsEnabled) },
@@ -440,7 +458,17 @@ fun DocumentViewerScreen(
                     is ParsedDocument.Pdf -> PdfViewerContent(
                         session = doc.session,
                         mode = pageViewMode,
-                        invertInDark = settings.pdfInvertInDarkMode && isDarkTheme,
+                        invertInDark = (currentDoc.type == DocType.PDF && settings.pdfInvertInDarkMode && isDarkTheme) ||
+                            (currentDoc.type == DocType.DOC && settings.docxDarkPaperInDarkMode && isDarkTheme),
+                        renderScaleMultiplier = if (currentDoc.type == DocType.PDF) settings.pdfRenderQuality.scaleFactor else 1f,
+                        initialPageIndex = if (currentDoc.type == DocType.PDF && settings.pdfRememberLastPage) doc.initialPage else 0,
+                        onPageChanged = { pageIdx ->
+                            if (currentDoc.type == DocType.PDF && settings.pdfRememberLastPage) {
+                                scope.launch(Dispatchers.IO) {
+                                    parser.saveLastPage(currentDoc, pageIdx)
+                                }
+                            }
+                        },
                         showPagePill = isReaderUiVisible,
                         pagePillColor = pagePillColor,
                         pagePillContentColor = pagePillContentColor,
@@ -485,7 +513,10 @@ fun DocumentViewerScreen(
                                 OfficeOriginalWordPaperCard(
                                     page = page,
                                     layout = doc.layout,
-                                    fontSizeSp = settings.docxFontSizeSp
+                                    fontSizeSp = settings.docxFontSizeSp,
+                                    lineSpacingMult = settings.docxLineSpacing,
+                                    justifyBodyText = settings.docxJustifyText,
+                                    darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme
                                 )
                             }
                         },
@@ -493,7 +524,10 @@ fun DocumentViewerScreen(
                             OfficeOriginalWordPaperCard(
                                 page = page,
                                 layout = doc.layout,
-                                fontSizeSp = settings.docxFontSizeSp
+                                fontSizeSp = settings.docxFontSizeSp,
+                                lineSpacingMult = settings.docxLineSpacing,
+                                justifyBodyText = settings.docxJustifyText,
+                                darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme
                             )
                         }
                     )
@@ -534,7 +568,9 @@ fun DocumentViewerScreen(
                                     totalSlides = doc.slides.size,
                                     layout = doc.layout,
                                     accentColor = currentDoc.type.pillColor,
-                                    showNotes = settings.showPptSpeakerNotes
+                                    showNotes = settings.showPptSpeakerNotes,
+                                    baseFontSizeSp = settings.pptFontSizeSp,
+                                    showSlideNumbers = settings.pptShowSlideNumbers
                                 )
                             }
                         },
@@ -544,7 +580,9 @@ fun DocumentViewerScreen(
                                 totalSlides = doc.slides.size,
                                 layout = doc.layout,
                                 accentColor = currentDoc.type.pillColor,
-                                showNotes = settings.showPptSpeakerNotes
+                                showNotes = settings.showPptSpeakerNotes,
+                                baseFontSizeSp = settings.pptFontSizeSp,
+                                showSlideNumbers = settings.pptShowSlideNumbers
                             )
                         }
                     )
@@ -560,7 +598,10 @@ fun DocumentViewerScreen(
                         onZoomInteraction = { uiInteractionNonce++ },
                         onToggleUi = toggleReaderUi,
                         pillColor = pagePillColor,
-                        pillContentColor = pagePillContentColor
+                        pillContentColor = pagePillContentColor,
+                        wrapCellText = settings.xlsxWrapCellText,
+                        highlightHeaderRow = settings.xlsxHighlightHeaderRow,
+                        alternateRowShading = settings.xlsxAlternateRowShading
                     )
                     is ParsedDocument.PlainText -> PlainTextViewerContent(
                         fullText = doc.fullText,
@@ -571,6 +612,9 @@ fun DocumentViewerScreen(
                         wordWrap = settings.textWordWrap,
                         useMonospace = settings.textMonospace,
                         fontSizeSp = settings.textFontSizeSp,
+                        tabSize = settings.textTabSize,
+                        lineSpacingMult = settings.textLineSpacing,
+                        linesPerPage = settings.textLinesPerPage,
                         showPagePill = isReaderUiVisible,
                         pagePillColor = pagePillColor,
                         pagePillContentColor = pagePillContentColor,
@@ -903,6 +947,8 @@ private fun <T> PagedOrContinuousViewer(
     onToggleUi: () -> Unit,
     zoomState: ReaderZoomState? = null,
     onZoomInteraction: () -> Unit = {},
+    initialPageIndex: Int = 0,
+    onCurrentPageChanged: (Int) -> Unit = {},
     keySelector: (T) -> Any,
     singleItemContent: @Composable (T) -> Unit,
     continuousItemContent: @Composable (Int, T) -> Unit
@@ -925,7 +971,11 @@ private fun <T> PagedOrContinuousViewer(
     ) { targetMode ->
         if (targetMode == PageViewMode.SINGLE_PAGE) {
             val total = items.size.coerceAtLeast(1)
-            val pagerState = rememberPagerState(pageCount = { total })
+            val clampedInitial = initialPageIndex.coerceIn(0, (total - 1).coerceAtLeast(0))
+            val pagerState = rememberPagerState(initialPage = clampedInitial, pageCount = { total })
+            LaunchedEffect(pagerState.currentPage) {
+                onCurrentPageChanged(pagerState.currentPage)
+            }
             val pagerContent: @Composable () -> Unit = {
                 HorizontalPager(
                     state = pagerState,
@@ -1023,8 +1073,12 @@ private fun <T> PagedOrContinuousViewer(
                 }
             }
         } else {
-            val listState = rememberLazyListState()
+            val clampedInitial = initialPageIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitial)
             val current by remember { derivedStateOf { listState.firstVisibleItemIndex + 1 } }
+            LaunchedEffect(listState.firstVisibleItemIndex) {
+                onCurrentPageChanged(listState.firstVisibleItemIndex)
+            }
             val listContent: @Composable () -> Unit = {
                 LazyColumn(
                     state = listState,
@@ -1113,6 +1167,9 @@ private fun PdfViewerContent(
     session: PdfDocumentSession,
     mode: PageViewMode,
     invertInDark: Boolean,
+    renderScaleMultiplier: Float = 1f,
+    initialPageIndex: Int = 0,
+    onPageChanged: (Int) -> Unit = {},
     showPagePill: Boolean,
     pagePillColor: Color,
     pagePillContentColor: Color,
@@ -1125,8 +1182,9 @@ private fun PdfViewerContent(
     val pageIndices = remember(session) { (0 until session.pageCount).toList() }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
+        val baseWidthPx = with(density) { minOf(maxWidth, maxHeight).toPx() }
         val targetWidthPx = PdfRenderQualityPolicy.normalizeRequestedWidth(
-            with(density) { minOf(maxWidth, maxHeight).toPx().toInt() }
+            (baseWidthPx * renderScaleMultiplier).toInt()
         )
 
         PagedOrContinuousViewer(
@@ -1142,6 +1200,8 @@ private fun PdfViewerContent(
             onToggleUi = onToggleUi,
             zoomState = zoomState,
             onZoomInteraction = onZoomInteraction,
+            initialPageIndex = initialPageIndex,
+            onCurrentPageChanged = onPageChanged,
             keySelector = { it },
             singleItemContent = { pageIndex ->
                 FittedPdfPageCard(
@@ -1300,6 +1360,9 @@ private fun PlainTextViewerContent(
     wordWrap: Boolean,
     useMonospace: Boolean,
     fontSizeSp: Float,
+    tabSize: Int = 4,
+    lineSpacingMult: Float = 1.45f,
+    linesPerPage: Int = 42,
     showPagePill: Boolean,
     pagePillColor: Color,
     pagePillContentColor: Color,
@@ -1310,6 +1373,7 @@ private fun PlainTextViewerContent(
     onToggleUi: () -> Unit
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
+    val safeLinesPerPage = linesPerPage.coerceIn(20, 80)
     val hScroll = rememberScrollState()
     val wrapModifier = if (wordWrap) {
         Modifier.fillMaxSize()
@@ -1344,7 +1408,7 @@ private fun PlainTextViewerContent(
                 onZoomInteraction = onZoomInteraction,
                 keySelector = { it.first },
                 singleItemContent = { (pageIdx, pageLines) ->
-                    val lineOffset = pageIdx * 42
+                    val lineOffset = pageIdx * safeLinesPerPage
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1384,7 +1448,9 @@ private fun PlainTextViewerContent(
                                         showLineNumber = showLineNumbers,
                                         wordWrap = wordWrap,
                                         useMonospace = useMonospace,
-                                        fontSizeSp = fontSizeSp
+                                        fontSizeSp = fontSizeSp,
+                                        tabSize = tabSize,
+                                        lineSpacingMult = lineSpacingMult
                                     )
                                 }
                             }
@@ -1396,7 +1462,7 @@ private fun PlainTextViewerContent(
         } else {
             val allLines = remember(fullText) { fullText.lines() }
             val listState = rememberLazyListState()
-            val currentPage by remember { derivedStateOf { (listState.firstVisibleItemIndex / 42) + 1 } }
+            val currentPage by remember { derivedStateOf { (listState.firstVisibleItemIndex / safeLinesPerPage) + 1 } }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1442,7 +1508,9 @@ private fun PlainTextViewerContent(
                                 showLineNumber = showLineNumbers,
                                 wordWrap = wordWrap,
                                 useMonospace = useMonospace,
-                                fontSizeSp = fontSizeSp
+                                fontSizeSp = fontSizeSp,
+                                tabSize = tabSize,
+                                lineSpacingMult = lineSpacingMult
                             )
                         }
                     }
@@ -1498,8 +1566,13 @@ private fun PlainTextLine(
     showLineNumber: Boolean,
     wordWrap: Boolean,
     useMonospace: Boolean,
-    fontSizeSp: Float
+    fontSizeSp: Float,
+    tabSize: Int = 4,
+    lineSpacingMult: Float = 1.45f
 ) {
+    val displayLine = remember(line, tabSize) {
+        if ('\t' in line) line.replace("\t", " ".repeat(tabSize.coerceIn(2, 8))) else line
+    }
     Row(
         modifier = if (wordWrap) Modifier.fillMaxWidth() else Modifier,
         verticalAlignment = Alignment.Top
@@ -1516,11 +1589,11 @@ private fun PlainTextLine(
             )
         }
         Text(
-            text = line,
+            text = displayLine,
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontFamily = if (useMonospace) JetBrainsMonoFontFamily else FontFamily.SansSerif,
                 fontSize = fontSizeSp.sp,
-                lineHeight = (fontSizeSp * 1.45f).sp
+                lineHeight = (fontSizeSp * lineSpacingMult.coerceIn(1.1f, 2.0f)).sp
             ),
             softWrap = wordWrap,
             color = MaterialTheme.colorScheme.onSurface,

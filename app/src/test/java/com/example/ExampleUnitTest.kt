@@ -7,6 +7,7 @@ import com.example.data.ExcelCell
 import com.example.data.ExcelRow
 import com.example.data.ExcelSheet
 import com.example.data.ExcelWorkbook
+import com.example.data.LegacyOfficeBinaryParser
 import com.example.data.LosslessBitmapFormat
 import com.example.data.OfficeChart
 import com.example.data.OfficeChartType
@@ -32,6 +33,7 @@ import com.example.model.DocumentItem
 import com.example.model.DocumentViewOrientation
 import com.example.model.OfficeRenderFormat
 import com.example.model.PageViewMode
+import com.example.model.PdfRenderQuality
 import com.example.model.ScreenOrientationPolicy
 import com.example.model.SortOption
 import com.example.service.BackgroundLifecyclePolicy
@@ -51,6 +53,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Base64
 import java.util.zip.ZipEntry
@@ -116,6 +120,27 @@ class ExampleUnitTest {
         assertTrue(defaults.textMonospace)
         assertTrue(defaults.autoHideReaderUi)
 
+        // Format-specific settings defaults
+        assertEquals(PdfRenderQuality.STANDARD, defaults.pdfRenderQuality)
+        assertTrue(defaults.pdfRememberLastPage)
+        assertFalse(defaults.pdfKeepScreenOn)
+        assertEquals(1.4f, defaults.docxLineSpacing, 0.001f)
+        assertFalse(defaults.docxJustifyText)
+        assertFalse(defaults.docxDarkPaperInDarkMode)
+        assertTrue(defaults.xlsxWrapCellText)
+        assertTrue(defaults.xlsxHighlightHeaderRow)
+        assertTrue(defaults.xlsxAlternateRowShading)
+        assertEquals(15f, defaults.pptFontSizeSp, 0.001f)
+        assertTrue(defaults.pptShowSlideNumbers)
+        assertFalse(defaults.pptKeepScreenOn)
+        assertEquals(4, defaults.textTabSize)
+        assertEquals(1.45f, defaults.textLineSpacing, 0.001f)
+        assertEquals(42, defaults.textLinesPerPage)
+        assertFalse(defaults.keepScreenOnFor(DocType.PDF))
+        assertTrue(defaults.copy(pdfKeepScreenOn = true).keepScreenOnFor(DocType.PDF))
+        assertTrue(defaults.copy(pptKeepScreenOn = true).keepScreenOnFor(DocType.PPT))
+        assertFalse(defaults.copy(pdfKeepScreenOn = true, pptKeepScreenOn = true).keepScreenOnFor(DocType.TEXT))
+
         // TEXT pill is hidden from Home by default, while PDF, DOC, EXCEL, PPT stay visible
         assertFalse(DocType.TEXT in defaults.visibleDocTypes)
         assertEquals(
@@ -158,6 +183,9 @@ class ExampleUnitTest {
             }
             val recentsFile = File(cacheRoot, DocumentCacheManager.RECENTS_FILE_NAME).apply {
                 writeText("/storage/Documents/active.pdf\n")
+            }
+            val lastPagesFile = File(cacheRoot, DocumentCacheManager.LAST_PAGES_FILE_NAME).apply {
+                writeText("abc123\t4\n")
             }
 
             val activeDoc = fakeDoc("active.pdf", DocType.PDF, 1024L, 10_000L)
@@ -217,13 +245,14 @@ class ExampleUnitTest {
             DocumentCacheManager.pruneCacheDirectory(
                 cacheRoot = cacheRoot,
                 validDocKeys = setOf(activeKey, secondKey),
-                maxCacheBytes = 130L,
+                maxCacheBytes = 140L,
                 maxAgeMs = maxAgeMs,
                 nowMs = now
             )
 
             assertTrue("Index file must be preserved", indexFile.exists())
             assertTrue("Recents file must be preserved", recentsFile.exists())
+            assertTrue("Last pages file must be preserved", lastPagesFile.exists())
             assertTrue("Valid summary cache must be preserved", activeSummaryFile.exists())
             assertFalse("Orphaned summary cache must be deleted", orphanSummaryFile.exists())
             assertFalse("Orphaned cache must be deleted", orphanFile.exists())
@@ -236,6 +265,27 @@ class ExampleUnitTest {
             assertTrue("Most recently used active file within budget must remain", activeRecentFile.exists())
         } finally {
             cacheRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun documentCacheManager_savesLoadsAndBoundsLastPages() {
+        val tempDir = Files.createTempDirectory("docview_last_page_test").toFile()
+        try {
+            val lastPagesFile = File(tempDir, DocumentCacheManager.LAST_PAGES_FILE_NAME)
+            DocumentCacheManager.saveLastPageToFile(lastPagesFile, "doc_a", 7, maxEntries = 2)
+            DocumentCacheManager.saveLastPageToFile(lastPagesFile, "doc_b", 12, maxEntries = 2)
+            DocumentCacheManager.saveLastPageToFile(lastPagesFile, "doc_a", 9, maxEntries = 2)
+            assertEquals(9, DocumentCacheManager.loadLastPageFromFile(lastPagesFile, "doc_a"))
+            assertEquals(12, DocumentCacheManager.loadLastPageFromFile(lastPagesFile, "doc_b"))
+
+            // Adding a 3rd entry with maxEntries = 2 evicts the least-recently-updated ("doc_b")
+            DocumentCacheManager.saveLastPageToFile(lastPagesFile, "doc_c", 3, maxEntries = 2)
+            assertEquals(3, DocumentCacheManager.loadLastPageFromFile(lastPagesFile, "doc_c"))
+            assertEquals(9, DocumentCacheManager.loadLastPageFromFile(lastPagesFile, "doc_a"))
+            assertEquals(0, DocumentCacheManager.loadLastPageFromFile(lastPagesFile, "doc_b"))
+        } finally {
+            tempDir.deleteRecursively()
         }
     }
 
@@ -1883,5 +1933,214 @@ class ExampleUnitTest {
             listOf(DocType.PDF),
             DocumentQueryProcessor.resolveHomePillTypes(onlyNonTxtAndPdf, DocType.entries.toSet())
         )
+    }
+
+    private fun buildMinimalOle2(streams: List<Pair<String, ByteArray>>): ByteArray {
+        val sectorSize = 512
+        val dataSectors = mutableListOf<ByteArray>()
+        val fatEntries = mutableListOf<Int>()
+
+        fun allocateChain(payload: ByteArray): Pair<Int, Int> {
+            if (payload.isEmpty()) return -2 to 0
+            val paddedSectors = ((payload.size + sectorSize - 1) / sectorSize).coerceAtLeast(1)
+            val start = dataSectors.size
+            for (i in 0 until paddedSectors) {
+                val sec = ByteArray(sectorSize)
+                val off = i * sectorSize
+                val len = minOf(sectorSize, payload.size - off)
+                if (len > 0) System.arraycopy(payload, off, sec, 0, len)
+                dataSectors.add(sec)
+                fatEntries.add(if (i == paddedSectors - 1) -2 else start + i + 1)
+            }
+            return start to payload.size
+        }
+
+        val dirEntryList = mutableListOf<Triple<String, Pair<Int, Int>, Int>>()
+        dirEntryList.add(Triple("Root Entry", -2 to 0, 5))
+        for ((name, data) in streams) {
+            dirEntryList.add(Triple(name, allocateChain(data), 2))
+        }
+
+        val dirSectorCount = ((dirEntryList.size * 128) + sectorSize - 1) / sectorSize
+        val dirBytes = ByteArray(dirSectorCount * sectorSize)
+        val dirBuf = ByteBuffer.wrap(dirBytes).order(ByteOrder.LITTLE_ENDIAN)
+        dirEntryList.forEachIndexed { idx, (name, loc, objType) ->
+            val base = idx * 128
+            val nameUtf16 = name.toByteArray(Charsets.UTF_16LE)
+            System.arraycopy(nameUtf16, 0, dirBytes, base, minOf(nameUtf16.size, 62))
+            dirBuf.putShort(base + 64, (minOf(nameUtf16.size, 62) + 2).toShort())
+            dirBuf.put(base + 66, objType.toByte())
+            dirBuf.putInt(base + 116, loc.first)
+            dirBuf.putInt(base + 120, loc.second)
+        }
+        val (firstDirSector, _) = allocateChain(dirBytes)
+
+        // Reserve 1 FAT sector (enough for up to 128 sectors)
+        val fatSectorId = dataSectors.size
+        val fatBytes = ByteArray(sectorSize)
+        dataSectors.add(fatBytes)
+        fatEntries.add(-3) // FATSECT
+        val fatBuf = ByteBuffer.wrap(fatBytes).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until 128) {
+            fatBuf.putInt(i * 4, if (i < fatEntries.size) fatEntries[i] else -1)
+        }
+
+        val out = ByteArray((1 + dataSectors.size) * sectorSize)
+        val hdr = ByteBuffer.wrap(out, 0, sectorSize).order(ByteOrder.LITTLE_ENDIAN)
+        byteArrayOf(
+            0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+            0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte()
+        ).copyInto(out, 0)
+        hdr.putShort(24, 0x003E)
+        hdr.putShort(26, 0x0003)
+        hdr.putShort(28, 0xFFFE.toShort())
+        hdr.putShort(30, 9)
+        hdr.putShort(32, 6)
+        hdr.putInt(44, 1) // fatSectorCount
+        hdr.putInt(48, firstDirSector)
+        hdr.putInt(56, 0) // disable miniStream cutoff so all streams use regular FAT
+        hdr.putInt(60, -2) // no miniFAT
+        hdr.putInt(68, -2) // no DIFAT
+        for (i in 0 until 109) {
+            hdr.putInt(76 + i * 4, if (i == 0) fatSectorId else -1)
+        }
+        dataSectors.forEachIndexed { idx, sec ->
+            System.arraycopy(sec, 0, out, (idx + 1) * sectorSize, sectorSize)
+        }
+        return out
+    }
+
+    @Test
+    fun legacyOfficeBinaryParser_parsesOle2DocXlsAndPptStreams() {
+        // 1. Extended DocType mappings
+        assertEquals(DocType.DOC, DocType.fromFileName("macro.docm"))
+        assertEquals(DocType.DOC, DocType.fromFileName("template.dotx"))
+        assertEquals(DocType.EXCEL, DocType.fromFileName("template.xlt"))
+        assertEquals(DocType.PPT, DocType.fromFileName("deck.ppsx"))
+        assertEquals(DocType.PPT, DocType.fromFileName("deck.pptm"))
+        assertEquals(DocType.TEXT, DocType.fromFileName("table.tsv"))
+        assertEquals(DocType.TEXT, DocType.fromFileName("config.yaml"))
+
+        // 2. Real OLE2 .doc with FIB + 1Table Piece Table (compressed CP1252) + table cells
+        val docText = "Quarterly Summary\rColA\u0007ColB\u0007\u0007Val1\u0007Val2\u0007\u0007End note.\r"
+        val docTextBytes = docText.toByteArray(Charsets.ISO_8859_1)
+        val wordStream = ByteArray(0x0800 + docTextBytes.size)
+        val wordBuf = ByteBuffer.wrap(wordStream).order(ByteOrder.LITTLE_ENDIAN)
+        wordBuf.putShort(0, 0xA5EC.toShort())
+        wordBuf.putShort(0x000A, 0x0200) // fWhichTblStm = 1Table
+        wordBuf.putInt(0x004C, docText.length) // ccpText
+        wordBuf.putInt(0x01A2, 0) // fcClx
+        val clxLen = 1 + 4 + 8 + 8 // clxt(1) + lcb(4) + 2*CP(8) + 1*Pcd(8)
+        wordBuf.putInt(0x01A6, clxLen) // lcbClx
+        System.arraycopy(docTextBytes, 0, wordStream, 0x0800, docTextBytes.size)
+
+        val tableStream = ByteArray(clxLen)
+        val tblBuf = ByteBuffer.wrap(tableStream).order(ByteOrder.LITTLE_ENDIAN)
+        tableStream[0] = 0x02 // Pcdt
+        tblBuf.putInt(1, 16) // lcb = 8 + 8
+        tblBuf.putInt(5, 0) // CP[0]
+        tblBuf.putInt(9, docText.length) // CP[1]
+        tblBuf.putInt(13 + 2, (0x0800 * 2) or 0x40000000) // compressed fc
+
+        val oleDoc = buildMinimalOle2(listOf("WordDocument" to wordStream, "1Table" to tableStream))
+        val parsedDoc = LegacyOfficeBinaryParser.parseLegacyDocWithLayout(oleDoc, "report.doc")
+        assertTrue(parsedDoc.blocks.any { it.text.contains("Quarterly Summary") })
+        assertTrue(parsedDoc.blocks.any { it.tableRows.size == 2 && it.tableRows[0].cells[0].paragraphs[0].text == "ColA" })
+        assertTrue(parsedDoc.blocks.any { it.text.contains("End note.") })
+
+        // 3. Real OLE2 .xls BIFF8 with BOUNDSHEET + SST + LABELSST + RK integer
+        val sheetName = "Sales"
+        val sheetNameBytes = sheetName.toByteArray(Charsets.ISO_8859_1)
+        val headerRec = ByteArray(8 + sheetNameBytes.size).apply {
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 0) // patched below
+            this[6] = sheetNameBytes.size.toByte()
+            this[7] = 0
+            System.arraycopy(sheetNameBytes, 0, this, 8, sheetNameBytes.size)
+        }
+        val sstStr = "Revenue".toByteArray(Charsets.ISO_8859_1)
+        val sstPayload = ByteArray(8 + 3 + sstStr.size).apply {
+            val b = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
+            b.putInt(0, 1)
+            b.putInt(4, 1)
+            b.putShort(8, sstStr.size.toShort())
+            this[10] = 0
+            System.arraycopy(sstStr, 0, this, 11, sstStr.size)
+        }
+        fun biffRec(id: Int, payload: ByteArray): ByteArray {
+            val out = ByteArray(4 + payload.size)
+            val b = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+            b.putShort(0, id.toShort())
+            b.putShort(2, payload.size.toShort())
+            System.arraycopy(payload, 0, out, 4, payload.size)
+            return out
+        }
+        val wbGlobalsLen = (4 + headerRec.size) + (4 + sstPayload.size) + 4
+        ByteBuffer.wrap(headerRec).order(ByteOrder.LITTLE_ENDIAN).putInt(0, wbGlobalsLen)
+        val labelSstPayload = ByteArray(10).apply {
+            val b = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
+            b.putShort(0, 0)
+            b.putShort(2, 0)
+            b.putInt(6, 0)
+        }
+        val rkPayload = ByteArray(10).apply {
+            val b = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
+            b.putShort(0, 0)
+            b.putShort(2, 1)
+            b.putInt(6, (250 shl 2) or 0x02) // int 250
+        }
+        val wbStream = ByteArrayOutputStream().apply {
+            write(biffRec(0x0085, headerRec))
+            write(biffRec(0x00FC, sstPayload))
+            write(biffRec(0x000A, ByteArray(0))) // globals EOF
+            write(biffRec(0x00FD, labelSstPayload))
+            write(biffRec(0x027E, rkPayload))
+            write(biffRec(0x000A, ByteArray(0))) // sheet EOF
+        }.toByteArray()
+        val oleXls = buildMinimalOle2(listOf("Workbook" to wbStream))
+        val parsedXls = LegacyOfficeBinaryParser.parseLegacyXls(oleXls, "budget.xls")
+        assertEquals(1, parsedXls.sheets.size)
+        assertEquals("Sales", parsedXls.sheets[0].name)
+        assertEquals("Revenue", parsedXls.sheets[0].rows[0].cells[0].text)
+        assertEquals("250", parsedXls.sheets[0].rows[0].cells[1].text)
+
+        // 4. Real OLE2 .ppt with SlideListWithText + SlidePersistAtom + TextCharsAtom + Notes
+        fun pptRec(verInst: Int, type: Int, body: ByteArray): ByteArray {
+            val out = ByteArray(8 + body.size)
+            val b = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+            b.putShort(0, verInst.toShort())
+            b.putShort(2, type.toShort())
+            b.putInt(4, body.size)
+            System.arraycopy(body, 0, out, 8, body.size)
+            return out
+        }
+        val slidePersist = ByteArray(20)
+        val slideTitleBytes = "Annual Roadmap".toByteArray(Charsets.UTF_16LE)
+        val slideBodyBytes = "Launch mobile offline viewer".toByteArray(Charsets.UTF_16LE)
+        val notesBytes = "Mention offline caching".toByteArray(Charsets.UTF_16LE)
+        val slidesListBody = ByteArrayOutputStream().apply {
+            write(pptRec(0x0000, 0x03F3, slidePersist))
+            write(pptRec(0x0000, 0x0FA0, slideTitleBytes))
+            write(pptRec(0x0000, 0x0FA0, slideBodyBytes))
+        }.toByteArray()
+        val notesListBody = ByteArrayOutputStream().apply {
+            write(pptRec(0x0000, 0x03F3, slidePersist))
+            write(pptRec(0x0000, 0x0FA0, notesBytes))
+        }.toByteArray()
+        val pptStream = ByteArrayOutputStream().apply {
+            write(pptRec((0 shl 4) or 0x0F, 0x0FF0, slidesListBody))
+            write(pptRec((2 shl 4) or 0x0F, 0x0FF0, notesListBody))
+        }.toByteArray()
+        val olePpt = buildMinimalOle2(listOf("PowerPoint Document" to pptStream))
+        val parsedPpt = LegacyOfficeBinaryParser.parseLegacyPpt(olePpt)
+        assertEquals(1, parsedPpt.slides.size)
+        assertEquals("Annual Roadmap", parsedPpt.slides[0].title)
+        assertEquals(listOf("Launch mobile offline viewer"), parsedPpt.slides[0].bodyLines)
+        assertEquals("Mention offline caching", parsedPpt.slides[0].notes)
+
+        // 5. HTML-backed .doc and .xls exports
+        val htmlXls = "<html><body><table><tr><th>Item</th><th>Qty</th></tr><tr><td>Pen</td><td>12</td></tr></table></body></html>"
+        val parsedHtmlXls = LegacyOfficeBinaryParser.parseLegacyXls(htmlXls.toByteArray(), "export.xls")
+        assertEquals("Item", parsedHtmlXls.sheets[0].rows[0].cells[0].text)
+        assertEquals("12", parsedHtmlXls.sheets[0].rows[1].cells[1].text)
     }
 }

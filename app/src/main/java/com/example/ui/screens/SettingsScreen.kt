@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,6 +87,7 @@ import com.example.model.DocType
 import com.example.model.DocumentViewOrientation
 import com.example.model.OfficeRenderFormat
 import com.example.model.PageViewMode
+import com.example.model.PdfRenderQuality
 import com.example.model.ThemeMode
 import com.example.model.formatFileSize
 import com.example.ui.components.AppIcons
@@ -114,11 +116,11 @@ private enum class SettingsFolderId(
     val color: Color,
     val itemCount: Int
 ) {
-    PDF("PDF", "folder_pdf", PdfPillColor, 4),
-    DOCX("DOCX", "folder_docx", DocPillColor, 4),
-    XLSX("XLSX", "folder_xlsx", ExcelPillColor, 5),
-    PPT("PPT", "folder_ppt", PptPillColor, 4),
-    TEXT("TEXT", "folder_text", TextPillColor, 7),
+    PDF("PDF", "folder_pdf", PdfPillColor, 7),
+    DOCX("DOC / DOCX", "folder_docx", DocPillColor, 7),
+    XLSX("XLS / XLSX", "folder_xlsx", ExcelPillColor, 8),
+    PPT("PPT / PPTX", "folder_ppt", PptPillColor, 7),
+    TEXT("TEXT", "folder_text", TextPillColor, 10),
     DOC_VISIBILITY("Home Screen Documents", "folder_doc_visibility", PdfPillColor, DocType.entries.size),
     APPEARANCE("Appearance & Reader UI", "folder_appearance", DocPillColor, 7),
     STORAGE("Storage & Scanning", "folder_storage", PptPillColor, 5),
@@ -151,22 +153,34 @@ fun SettingsScreen(
     onSetPdfViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetPdfInvertInDarkMode: (Boolean) -> Unit,
     onSetPdfDoubleTapZoom: (Float) -> Unit,
+    onSetPdfRenderQuality: (PdfRenderQuality) -> Unit,
+    onSetPdfRememberLastPage: (Boolean) -> Unit,
+    onSetPdfKeepScreenOn: (Boolean) -> Unit,
     // DOCX folder
     onSetDocxRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetDocxPageViewMode: (PageViewMode) -> Unit,
     onSetDocxViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetDocxFontSizeSp: (Float) -> Unit,
+    onSetDocxLineSpacing: (Float) -> Unit,
+    onSetDocxJustifyText: (Boolean) -> Unit,
+    onSetDocxDarkPaperInDarkMode: (Boolean) -> Unit,
     // XLSX folder
     onSetXlsxRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetXlsxPageViewMode: (PageViewMode) -> Unit,
     onSetXlsxViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetShowExcelGridlines: (Boolean) -> Unit,
     onSetXlsxFontSizeSp: (Float) -> Unit,
+    onSetXlsxWrapCellText: (Boolean) -> Unit,
+    onSetXlsxHighlightHeaderRow: (Boolean) -> Unit,
+    onSetXlsxAlternateRowShading: (Boolean) -> Unit,
     // PPT folder
     onSetPptRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetPptPageViewMode: (PageViewMode) -> Unit,
     onSetPptViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetShowPptSpeakerNotes: (Boolean) -> Unit,
+    onSetPptFontSizeSp: (Float) -> Unit,
+    onSetPptShowSlideNumbers: (Boolean) -> Unit,
+    onSetPptKeepScreenOn: (Boolean) -> Unit,
     // TEXT folder
     onSetTextRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetTextPageViewMode: (PageViewMode) -> Unit,
@@ -175,6 +189,9 @@ fun SettingsScreen(
     onSetTextWordWrap: (Boolean) -> Unit,
     onSetTextMonospace: (Boolean) -> Unit,
     onSetTextFontSizeSp: (Float) -> Unit,
+    onSetTextTabSize: (Int) -> Unit,
+    onSetTextLineSpacing: (Float) -> Unit,
+    onSetTextLinesPerPage: (Int) -> Unit,
     // Storage & Cache actions
     onRequestStorageAccess: () -> Unit,
     onPickCustomFolder: () -> Unit,
@@ -559,19 +576,31 @@ fun SettingsScreen(
                     onSetPdfViewOrientation = onSetPdfViewOrientation,
                     onSetPdfInvertInDarkMode = onSetPdfInvertInDarkMode,
                     onSetPdfDoubleTapZoom = onSetPdfDoubleTapZoom,
+                    onSetPdfRenderQuality = onSetPdfRenderQuality,
+                    onSetPdfRememberLastPage = onSetPdfRememberLastPage,
+                    onSetPdfKeepScreenOn = onSetPdfKeepScreenOn,
                     onSetDocxRenderFormat = onSetDocxRenderFormat,
                     onSetDocxPageViewMode = onSetDocxPageViewMode,
                     onSetDocxViewOrientation = onSetDocxViewOrientation,
                     onSetDocxFontSizeSp = onSetDocxFontSizeSp,
+                    onSetDocxLineSpacing = onSetDocxLineSpacing,
+                    onSetDocxJustifyText = onSetDocxJustifyText,
+                    onSetDocxDarkPaperInDarkMode = onSetDocxDarkPaperInDarkMode,
                     onSetXlsxRenderFormat = onSetXlsxRenderFormat,
                     onSetXlsxPageViewMode = onSetXlsxPageViewMode,
                     onSetXlsxViewOrientation = onSetXlsxViewOrientation,
                     onSetShowExcelGridlines = onSetShowExcelGridlines,
                     onSetXlsxFontSizeSp = onSetXlsxFontSizeSp,
+                    onSetXlsxWrapCellText = onSetXlsxWrapCellText,
+                    onSetXlsxHighlightHeaderRow = onSetXlsxHighlightHeaderRow,
+                    onSetXlsxAlternateRowShading = onSetXlsxAlternateRowShading,
                     onSetPptRenderFormat = onSetPptRenderFormat,
                     onSetPptPageViewMode = onSetPptPageViewMode,
                     onSetPptViewOrientation = onSetPptViewOrientation,
                     onSetShowPptSpeakerNotes = onSetShowPptSpeakerNotes,
+                    onSetPptFontSizeSp = onSetPptFontSizeSp,
+                    onSetPptShowSlideNumbers = onSetPptShowSlideNumbers,
+                    onSetPptKeepScreenOn = onSetPptKeepScreenOn,
                     onSetTextRenderFormat = onSetTextRenderFormat,
                     onSetTextPageViewMode = onSetTextPageViewMode,
                     onSetTextViewOrientation = onSetTextViewOrientation,
@@ -579,6 +608,9 @@ fun SettingsScreen(
                     onSetTextWordWrap = onSetTextWordWrap,
                     onSetTextMonospace = onSetTextMonospace,
                     onSetTextFontSizeSp = onSetTextFontSizeSp,
+                    onSetTextTabSize = onSetTextTabSize,
+                    onSetTextLineSpacing = onSetTextLineSpacing,
+                    onSetTextLinesPerPage = onSetTextLinesPerPage,
                     onRequestStorageAccess = onRequestStorageAccess,
                     onPickCustomFolder = onPickCustomFolder,
                     onRemoveCustomFolder = onRemoveCustomFolder,
@@ -655,9 +687,11 @@ private fun SettingsFoldersOverview(
         }
 
         item(key = SettingsFolderId.PDF.name) {
+            val zoomLabel = if (settings.pdfDoubleTapZoom < 1.75f) "1.5" else settings.pdfDoubleTapZoom.roundToInt().toString()
             SettingsFolderCard(
                 folder = SettingsFolderId.PDF,
-                subtitle = "${settings.pdfPageViewMode.label.removeSuffix(" View")} • ${settings.pdfViewOrientation.label} • Zoom ${settings.pdfDoubleTapZoom.roundToInt()}x" +
+                subtitle = "${settings.pdfPageViewMode.label.removeSuffix(" View")} • ${settings.pdfRenderQuality.label} • Zoom ${zoomLabel}x" +
+                    if (settings.pdfRememberLastPage) " • Resume" else "" +
                     if (settings.pdfInvertInDarkMode) " • Dark Invert" else "",
                 onClick = { onOpenFolder(SettingsFolderId.PDF) }
             )
@@ -666,7 +700,9 @@ private fun SettingsFoldersOverview(
         item(key = SettingsFolderId.DOCX.name) {
             SettingsFolderCard(
                 folder = SettingsFolderId.DOCX,
-                subtitle = "${settings.docxRenderFormat.shortLabel} • ${settings.docxPageViewMode.label.removeSuffix(" View")} • ${settings.docxViewOrientation.label} • ${settings.docxFontSizeSp.roundToInt()}sp",
+                subtitle = "${settings.docxRenderFormat.shortLabel} • ${settings.docxPageViewMode.label.removeSuffix(" View")} • ${settings.docxFontSizeSp.roundToInt()}sp" +
+                    if (settings.docxJustifyText) " • Justify" else "" +
+                    if (settings.docxDarkPaperInDarkMode) " • Dark Paper" else "",
                 onClick = { onOpenFolder(SettingsFolderId.DOCX) }
             )
         }
@@ -674,8 +710,9 @@ private fun SettingsFoldersOverview(
         item(key = SettingsFolderId.XLSX.name) {
             SettingsFolderCard(
                 folder = SettingsFolderId.XLSX,
-                subtitle = "${settings.xlsxRenderFormat.shortLabel} • ${settings.xlsxPageViewMode.label.removeSuffix(" View")} • ${settings.xlsxViewOrientation.label}" +
-                    if (settings.showExcelGridlines) " • Grid" else "",
+                subtitle = "${settings.xlsxRenderFormat.shortLabel} • ${settings.xlsxPageViewMode.label.removeSuffix(" View")} • ${settings.xlsxFontSizeSp.roundToInt()}sp" +
+                    if (settings.showExcelGridlines) " • Grid" else "" +
+                    if (settings.xlsxWrapCellText) " • Wrap" else "",
                 onClick = { onOpenFolder(SettingsFolderId.XLSX) }
             )
         }
@@ -683,8 +720,9 @@ private fun SettingsFoldersOverview(
         item(key = SettingsFolderId.PPT.name) {
             SettingsFolderCard(
                 folder = SettingsFolderId.PPT,
-                subtitle = "${settings.pptRenderFormat.shortLabel} • ${settings.pptPageViewMode.label.removeSuffix(" View")} • ${settings.pptViewOrientation.label}" +
-                    if (settings.showPptSpeakerNotes) " • Notes" else "",
+                subtitle = "${settings.pptRenderFormat.shortLabel} • ${settings.pptPageViewMode.label.removeSuffix(" View")} • ${settings.pptFontSizeSp.roundToInt()}sp" +
+                    if (settings.showPptSpeakerNotes) " • Notes" else "" +
+                    if (settings.pptKeepScreenOn) " • Awake" else "",
                 onClick = { onOpenFolder(SettingsFolderId.PPT) }
             )
         }
@@ -692,7 +730,7 @@ private fun SettingsFoldersOverview(
         item(key = SettingsFolderId.TEXT.name) {
             SettingsFolderCard(
                 folder = SettingsFolderId.TEXT,
-                subtitle = "${settings.textRenderFormat.shortLabel} • ${settings.textPageViewMode.label.removeSuffix(" View")} • ${settings.textViewOrientation.label} • ${settings.textFontSizeSp.roundToInt()}sp" +
+                subtitle = "${settings.textRenderFormat.shortLabel} • ${settings.textPageViewMode.label.removeSuffix(" View")} • ${settings.textFontSizeSp.roundToInt()}sp • Tab ${settings.textTabSize}" +
                     if (settings.showLineNumbers) " • Line #" else "",
                 onClick = { onOpenFolder(SettingsFolderId.TEXT) }
             )
@@ -892,19 +930,31 @@ private fun SettingsFolderDetailScreen(
     onSetPdfViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetPdfInvertInDarkMode: (Boolean) -> Unit,
     onSetPdfDoubleTapZoom: (Float) -> Unit,
+    onSetPdfRenderQuality: (PdfRenderQuality) -> Unit,
+    onSetPdfRememberLastPage: (Boolean) -> Unit,
+    onSetPdfKeepScreenOn: (Boolean) -> Unit,
     onSetDocxRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetDocxPageViewMode: (PageViewMode) -> Unit,
     onSetDocxViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetDocxFontSizeSp: (Float) -> Unit,
+    onSetDocxLineSpacing: (Float) -> Unit,
+    onSetDocxJustifyText: (Boolean) -> Unit,
+    onSetDocxDarkPaperInDarkMode: (Boolean) -> Unit,
     onSetXlsxRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetXlsxPageViewMode: (PageViewMode) -> Unit,
     onSetXlsxViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetShowExcelGridlines: (Boolean) -> Unit,
     onSetXlsxFontSizeSp: (Float) -> Unit,
+    onSetXlsxWrapCellText: (Boolean) -> Unit,
+    onSetXlsxHighlightHeaderRow: (Boolean) -> Unit,
+    onSetXlsxAlternateRowShading: (Boolean) -> Unit,
     onSetPptRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetPptPageViewMode: (PageViewMode) -> Unit,
     onSetPptViewOrientation: (DocumentViewOrientation) -> Unit,
     onSetShowPptSpeakerNotes: (Boolean) -> Unit,
+    onSetPptFontSizeSp: (Float) -> Unit,
+    onSetPptShowSlideNumbers: (Boolean) -> Unit,
+    onSetPptKeepScreenOn: (Boolean) -> Unit,
     onSetTextRenderFormat: (OfficeRenderFormat) -> Unit,
     onSetTextPageViewMode: (PageViewMode) -> Unit,
     onSetTextViewOrientation: (DocumentViewOrientation) -> Unit,
@@ -912,6 +962,9 @@ private fun SettingsFolderDetailScreen(
     onSetTextWordWrap: (Boolean) -> Unit,
     onSetTextMonospace: (Boolean) -> Unit,
     onSetTextFontSizeSp: (Float) -> Unit,
+    onSetTextTabSize: (Int) -> Unit,
+    onSetTextLineSpacing: (Float) -> Unit,
+    onSetTextLinesPerPage: (Int) -> Unit,
     onRequestStorageAccess: () -> Unit,
     onPickCustomFolder: () -> Unit,
     onRemoveCustomFolder: (String) -> Unit,
@@ -971,10 +1024,25 @@ private fun SettingsFolderDetailScreen(
                             )
                             HorizontalDivider()
                             OptionChipsFlowRow(
+                                title = "Render Quality",
+                                options = PdfRenderQuality.entries,
+                                selected = settings.pdfRenderQuality,
+                                labelFor = { it.label },
+                                onSelect = onSetPdfRenderQuality,
+                                tagPrefix = "pdf_quality"
+                            )
+                            HorizontalDivider()
+                            OptionChipsFlowRow(
                                 title = "Double-Tap Zoom Level",
-                                options = listOf(2f, 3f),
-                                selected = if (settings.pdfDoubleTapZoom >= 2.5f) 3f else 2f,
-                                labelFor = { "${it.roundToInt()}x Zoom" },
+                                options = listOf(1.5f, 2f, 3f),
+                                selected = when {
+                                    settings.pdfDoubleTapZoom < 1.75f -> 1.5f
+                                    settings.pdfDoubleTapZoom >= 2.5f -> 3f
+                                    else -> 2f
+                                },
+                                labelFor = {
+                                    if (it == 1.5f) "1.5x Zoom" else "${it.roundToInt()}x Zoom"
+                                },
                                 onSelect = onSetPdfDoubleTapZoom,
                                 tagPrefix = "pdf_zoom"
                             )
@@ -985,6 +1053,22 @@ private fun SettingsFolderDetailScreen(
                                 checked = settings.pdfInvertInDarkMode,
                                 onCheckedChange = onSetPdfInvertInDarkMode,
                                 modifier = Modifier.testTag("toggle_pdf_dark_invert")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Remember Last Page",
+                                subtitle = "Reopen each PDF at the page where you left off",
+                                checked = settings.pdfRememberLastPage,
+                                onCheckedChange = onSetPdfRememberLastPage,
+                                modifier = Modifier.testTag("toggle_pdf_remember_last_page")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Keep Screen On",
+                                subtitle = "Prevent the display from sleeping while reading PDFs",
+                                checked = settings.pdfKeepScreenOn,
+                                onCheckedChange = onSetPdfKeepScreenOn,
+                                modifier = Modifier.testTag("toggle_pdf_keep_screen_on")
                             )
                         }
 
@@ -1022,6 +1106,41 @@ private fun SettingsFolderDetailScreen(
                                 valueRange = 11f..24f,
                                 onValueChange = onSetDocxFontSizeSp
                             )
+                            HorizontalDivider()
+                            OptionChipsFlowRow(
+                                title = "Line Spacing",
+                                options = listOf(1.15f, 1.4f, 1.75f),
+                                selected = when {
+                                    settings.docxLineSpacing < 1.28f -> 1.15f
+                                    settings.docxLineSpacing > 1.58f -> 1.75f
+                                    else -> 1.4f
+                                },
+                                labelFor = { spacing ->
+                                    when {
+                                        spacing < 1.28f -> "Compact (1.15x)"
+                                        spacing > 1.58f -> "Relaxed (1.75x)"
+                                        else -> "Normal (1.4x)"
+                                    }
+                                },
+                                onSelect = onSetDocxLineSpacing,
+                                tagPrefix = "docx_line_spacing"
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Justify Body Text",
+                                subtitle = "Align body paragraphs cleanly along both page margins",
+                                checked = settings.docxJustifyText,
+                                onCheckedChange = onSetDocxJustifyText,
+                                modifier = Modifier.testTag("toggle_docx_justify")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Dark Paper in Dark Mode",
+                                subtitle = "Use a dark reading surface for Word documents at night",
+                                checked = settings.docxDarkPaperInDarkMode,
+                                onCheckedChange = onSetDocxDarkPaperInDarkMode,
+                                modifier = Modifier.testTag("toggle_docx_dark_paper")
+                            )
                         }
 
                         SettingsFolderId.XLSX -> {
@@ -1058,6 +1177,30 @@ private fun SettingsFolderDetailScreen(
                                 checked = settings.showExcelGridlines,
                                 onCheckedChange = onSetShowExcelGridlines,
                                 modifier = Modifier.testTag("toggle_xlsx_gridlines")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Wrap Long Cell Text",
+                                subtitle = "Wrap long values across lines instead of clipping to one line",
+                                checked = settings.xlsxWrapCellText,
+                                onCheckedChange = onSetXlsxWrapCellText,
+                                modifier = Modifier.testTag("toggle_xlsx_wrap_text")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Highlight Header Row",
+                                subtitle = "Emphasize table header rows with bold typography and tint",
+                                checked = settings.xlsxHighlightHeaderRow,
+                                onCheckedChange = onSetXlsxHighlightHeaderRow,
+                                modifier = Modifier.testTag("toggle_xlsx_highlight_header")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Alternating Row Shading",
+                                subtitle = "Shade every second row lightly for easier horizontal scanning",
+                                checked = settings.xlsxAlternateRowShading,
+                                onCheckedChange = onSetXlsxAlternateRowShading,
+                                modifier = Modifier.testTag("toggle_xlsx_alternate_rows")
                             )
                             HorizontalDivider()
                             FontSizeSliderRow(
@@ -1102,6 +1245,29 @@ private fun SettingsFolderDetailScreen(
                                 checked = settings.showPptSpeakerNotes,
                                 onCheckedChange = onSetShowPptSpeakerNotes,
                                 modifier = Modifier.testTag("toggle_ppt_notes")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Show Slide Numbers",
+                                subtitle = "Display slide number badges on each presentation card",
+                                checked = settings.pptShowSlideNumbers,
+                                onCheckedChange = onSetPptShowSlideNumbers,
+                                modifier = Modifier.testTag("toggle_ppt_slide_numbers")
+                            )
+                            HorizontalDivider()
+                            SettingsSwitchRow(
+                                title = "Keep Screen On",
+                                subtitle = "Keep display awake during presentation slide viewing",
+                                checked = settings.pptKeepScreenOn,
+                                onCheckedChange = onSetPptKeepScreenOn,
+                                modifier = Modifier.testTag("toggle_ppt_keep_screen_on")
+                            )
+                            HorizontalDivider()
+                            FontSizeSliderRow(
+                                title = "Slide Text Size",
+                                valueSp = settings.pptFontSizeSp,
+                                valueRange = 12f..22f,
+                                onValueChange = onSetPptFontSizeSp
                             )
                         }
 
@@ -1162,6 +1328,51 @@ private fun SettingsFolderDetailScreen(
                                 valueSp = settings.textFontSizeSp,
                                 valueRange = 11f..24f,
                                 onValueChange = onSetTextFontSizeSp
+                            )
+                            HorizontalDivider()
+                            OptionChipsFlowRow(
+                                title = "Tab Indent Width",
+                                options = listOf(2, 4, 8),
+                                selected = when {
+                                    settings.textTabSize <= 2 -> 2
+                                    settings.textTabSize >= 6 -> 8
+                                    else -> 4
+                                },
+                                labelFor = { "$it spaces" },
+                                onSelect = onSetTextTabSize,
+                                tagPrefix = "text_tab_size"
+                            )
+                            HorizontalDivider()
+                            OptionChipsFlowRow(
+                                title = "Line Spacing",
+                                options = listOf(1.2f, 1.45f, 1.75f),
+                                selected = when {
+                                    settings.textLineSpacing < 1.33f -> 1.2f
+                                    settings.textLineSpacing > 1.6f -> 1.75f
+                                    else -> 1.45f
+                                },
+                                labelFor = { spacing ->
+                                    when {
+                                        spacing < 1.33f -> "Tight (1.2x)"
+                                        spacing > 1.6f -> "Wide (1.75x)"
+                                        else -> "Normal (1.45x)"
+                                    }
+                                },
+                                onSelect = onSetTextLineSpacing,
+                                tagPrefix = "text_line_spacing"
+                            )
+                            HorizontalDivider()
+                            OptionChipsFlowRow(
+                                title = "Lines Per Page",
+                                options = listOf(28, 42, 60),
+                                selected = when {
+                                    settings.textLinesPerPage <= 35 -> 28
+                                    settings.textLinesPerPage >= 51 -> 60
+                                    else -> 42
+                                },
+                                labelFor = { "$it lines" },
+                                onSelect = onSetTextLinesPerPage,
+                                tagPrefix = "text_lines_per_page"
                             )
                         }
 
@@ -1610,8 +1821,9 @@ private fun SettingsSwitchRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {

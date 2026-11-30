@@ -12,6 +12,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
@@ -45,7 +46,9 @@ object OfficeAndXmlToPdfConverter {
         blocks: List<WordBlock>,
         baseFontSizeSp: Float,
         outputFile: File,
-        layout: OfficePageLayout = OfficeLayoutResolver.DEFAULT_WORD_A4
+        layout: OfficePageLayout = OfficeLayoutResolver.DEFAULT_WORD_A4,
+        defaultLineSpacing: Float = 1.4f,
+        justifyBodyText: Boolean = false
     ): Boolean {
         val pageW = layout.widthPt.roundToInt().coerceIn(280, 1800)
         val pageH = layout.heightPt.roundToInt().coerceIn(280, 1800)
@@ -193,11 +196,26 @@ object OfficeAndXmlToPdfConverter {
                     block = block,
                     userScale = userScale
                 )
-                val androidAlign = OfficeGraphicPdfRenderer.toAndroidAlignment(block.alignment)
-                val justify = block.alignment == DocAlignment.JUSTIFY
+                val effectiveDocAlign = if (
+                    justifyBodyText &&
+                    !block.isHeading &&
+                    !block.isBullet &&
+                    block.alignment == DocAlignment.LEFT
+                ) {
+                    DocAlignment.JUSTIFY
+                } else {
+                    block.alignment
+                }
+                val androidAlign = OfficeGraphicPdfRenderer.toAndroidAlignment(effectiveDocAlign)
+                val justify = effectiveDocAlign == DocAlignment.JUSTIFY
                 val indentLeft = block.leftIndentPt.coerceIn(0f, contentWidth * 0.4f)
                 val effectiveW = (contentWidth - indentLeft).toInt().coerceAtLeast(120)
-                val lineSpacing = block.lineSpacingMult ?: if (block.isHeading) 1.24f else 1.32f
+                val safeDefaultLineSpacing = defaultLineSpacing.coerceIn(1.1f, 2.0f)
+                val lineSpacing = block.lineSpacingMult ?: if (block.isHeading) {
+                    (safeDefaultLineSpacing * 0.88f).coerceIn(1.1f, 1.75f)
+                } else {
+                    safeDefaultLineSpacing
+                }
 
                 drawFlowingText(
                     state = state,
@@ -241,7 +259,9 @@ object OfficeAndXmlToPdfConverter {
         wordWrap: Boolean,
         useMonospace: Boolean,
         outputFile: File,
-        layout: OfficePageLayout = OfficeLayoutResolver.DEFAULT_WORD_A4
+        layout: OfficePageLayout = OfficeLayoutResolver.DEFAULT_WORD_A4,
+        tabSize: Int = 4,
+        lineSpacingMult: Float = 1.45f
     ): Boolean {
         val pageW = layout.widthPt.roundToInt().coerceIn(280, 1800)
         val pageH = layout.heightPt.roundToInt().coerceIn(280, 1800)
@@ -252,10 +272,12 @@ object OfficeAndXmlToPdfConverter {
         val contentWidth = (pageW - marginLeft - marginRight).coerceAtLeast(160f)
         val pageBottom = pageH - marginBottom
 
-        val lines = text.lines()
+        val tabSpaces = " ".repeat(tabSize.coerceIn(2, 8))
+        val lines = text.lines().map { it.replace("\t", tabSpaces) }
         val lineDigits = lines.size.coerceAtLeast(1).toString().length.coerceAtLeast(2)
         val textSizePt = (baseFontSizeSp.coerceIn(11f, 24f) * 0.72f).coerceIn(8f, 17.5f)
         val effectiveSize = if (!wordWrap) (textSizePt * 0.90f).coerceIn(7.5f, 15.5f) else textSizePt
+        val safeLineSpacing = lineSpacingMult.coerceIn(1.1f, 2.0f)
         val typeface = if (useMonospace) Typeface.MONOSPACE else Typeface.SANS_SERIF
 
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -272,7 +294,7 @@ object OfficeAndXmlToPdfConverter {
         }
         val textAreaX = marginLeft + gutterWidth
         val textAreaWidth = (contentWidth - gutterWidth).toInt().coerceAtLeast(120)
-        val emptyLineHeight = effectiveSize * 1.38f
+        val emptyLineHeight = effectiveSize * safeLineSpacing
 
         return writePdfAtomically(outputFile) { pdf ->
             val state = PagedCanvasState(pdf, pageW, pageH, marginTop)
@@ -309,7 +331,7 @@ object OfficeAndXmlToPdfConverter {
                         width = textAreaWidth,
                         marginTop = marginTop,
                         pageBottom = pageBottom,
-                        lineSpacingMult = 1.32f,
+                        lineSpacingMult = safeLineSpacing,
                         alignment = Layout.Alignment.ALIGN_NORMAL
                     )
                     state.cursorY += 1.5f
@@ -371,7 +393,9 @@ object OfficeAndXmlToPdfConverter {
     fun convertSlidesToPdf(
         slides: List<SlidePage>,
         outputFile: File,
-        layout: OfficePageLayout = OfficeLayoutResolver.DEFAULT_SLIDE_16_9
+        layout: OfficePageLayout = OfficeLayoutResolver.DEFAULT_SLIDE_16_9,
+        baseFontSizeSp: Float = 15f,
+        showSlideNumbers: Boolean = true
     ): Boolean {
         val slideW = layout.widthPt.roundToInt().coerceIn(320, 1800)
         val slideH = layout.heightPt.roundToInt().coerceIn(280, 1800)
@@ -381,6 +405,7 @@ object OfficeAndXmlToPdfConverter {
         val marginBottom = layout.marginBottomPt.coerceIn(18f, slideH * 0.22f)
         val contentWidth = (slideW - marginLeft - marginRight).toInt().coerceAtLeast(180)
         val pageBottom = slideH - marginBottom
+        val slideScale = (baseFontSizeSp.coerceIn(12f, 22f) / 15f).coerceIn(0.8f, 1.46f)
 
         val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SlideAccent }
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -401,12 +426,12 @@ object OfficeAndXmlToPdfConverter {
         }
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = InkPrimary
-            textSize = 21f
+            textSize = (21f * slideScale).coerceIn(15f, 34f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = InkSecondary
-            textSize = 14f
+            textSize = (14f * slideScale).coerceIn(10f, 24f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
         val notesLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -450,17 +475,19 @@ object OfficeAndXmlToPdfConverter {
 
                 state.startPage(onPageStarted = paintSlideHeader)
 
-                val badgeLayout = buildStaticLayout(
-                    "SLIDE ${slide.slideNumber} OF $totalSlides",
-                    badgePaint,
-                    contentWidth,
-                    1.1f
-                )
-                state.canvas.save()
-                state.canvas.translate(marginLeft, state.cursorY)
-                badgeLayout.draw(state.canvas)
-                state.canvas.restore()
-                state.cursorY += badgeLayout.height + 8f
+                if (showSlideNumbers) {
+                    val badgeLayout = buildStaticLayout(
+                        "SLIDE ${slide.slideNumber} OF $totalSlides",
+                        badgePaint,
+                        contentWidth,
+                        1.1f
+                    )
+                    state.canvas.save()
+                    state.canvas.translate(marginLeft, state.cursorY)
+                    badgeLayout.draw(state.canvas)
+                    state.canvas.restore()
+                    state.cursorY += badgeLayout.height + 8f
+                }
 
                 if (slide.blocks.isNotEmpty()) {
                     val ensureSlideSpace: (Float) -> Float = { needed ->
@@ -520,7 +547,7 @@ object OfficeAndXmlToPdfConverter {
 
                         val effectiveTitle = block.isHeading || blockIdx == 0
                         val txtColor = if (isDarkSlideBg) Color.WHITE else if (effectiveTitle) InkPrimary else InkSecondary
-                        val sz = (block.fontSizePt ?: if (effectiveTitle) 20f else 13.5f).coerceIn(9f, 34f)
+                        val sz = ((block.fontSizePt ?: if (effectiveTitle) 20f else 13.5f) * slideScale).coerceIn(9f, 36f)
                         val slideTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = txtColor
                             textSize = sz
@@ -534,7 +561,7 @@ object OfficeAndXmlToPdfConverter {
                                 }
                             )
                         }
-                        val seq = buildWordParagraphText(block, userScale = 1f)
+                        val seq = buildWordParagraphText(block, userScale = slideScale)
                         drawFlowingText(
                             state = state,
                             text = seq,
@@ -633,7 +660,10 @@ object OfficeAndXmlToPdfConverter {
         workbook: ExcelWorkbook,
         showGridlines: Boolean,
         baseFontSizeSp: Float,
-        outputFile: File
+        outputFile: File,
+        wrapCellText: Boolean = true,
+        highlightHeaderRow: Boolean = true,
+        alternateRowShading: Boolean = true
     ): Boolean {
         val cellTextSize = (baseFontSizeSp.coerceIn(11f, 22f) * 0.64f).coerceIn(7.5f, 13.5f)
         val headerTextSize = (cellTextSize * 0.94f).coerceIn(7f, 12.5f)
@@ -821,7 +851,7 @@ object OfficeAndXmlToPdfConverter {
                                 textSize = cellTextSize
                                 typeface = when {
                                     cell?.isBold == true && cell.isItalic -> sansBoldItalic
-                                    cell?.isBold == true || row.isHeaderLikely -> sansBold
+                                    cell?.isBold == true || (highlightHeaderRow && row.isHeaderLikely) -> sansBold
                                     cell?.isItalic == true -> sansItalic
                                     else -> sansNormal
                                 }
@@ -831,7 +861,8 @@ object OfficeAndXmlToPdfConverter {
                                 paint = paint,
                                 width = innerW,
                                 lineSpacingMult = 1.18f,
-                                alignment = OfficeGraphicPdfRenderer.toAndroidAlignment(cell?.alignment ?: DocAlignment.LEFT)
+                                alignment = OfficeGraphicPdfRenderer.toAndroidAlignment(cell?.alignment ?: DocAlignment.LEFT),
+                                maxLines = if (wrapCellText) Int.MAX_VALUE else 1
                             )
                         } else null
                         if (layout != null) {
@@ -866,8 +897,8 @@ object OfficeAndXmlToPdfConverter {
                         val bgRgb = cell?.backgroundRgb
                         val cellBgColor = when {
                             bgRgb != null -> Color.rgb((bgRgb shr 16) and 0xFF, (bgRgb shr 8) and 0xFF, bgRgb and 0xFF)
-                            row.isHeaderLikely -> Color.rgb(236, 253, 245)
-                            zebraShade -> ExcelZebraBg
+                            highlightHeaderRow && row.isHeaderLikely -> Color.rgb(236, 253, 245)
+                            alternateRowShading && zebraShade -> ExcelZebraBg
                             else -> null
                         }
                         if (cellBgColor != null) {
@@ -1084,13 +1115,18 @@ object OfficeAndXmlToPdfConverter {
         width: Int,
         lineSpacingMult: Float,
         alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
-        justify: Boolean = false
+        justify: Boolean = false,
+        maxLines: Int = Int.MAX_VALUE
     ): StaticLayout {
         val builder = StaticLayout.Builder
             .obtain(text, 0, text.length, paint, width.coerceAtLeast(64))
             .setAlignment(alignment)
             .setLineSpacing(0f, lineSpacingMult)
             .setIncludePad(false)
+        if (maxLines < Int.MAX_VALUE) {
+            builder.setMaxLines(maxLines.coerceAtLeast(1))
+            builder.setEllipsize(TextUtils.TruncateAt.END)
+        }
         if (justify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
         }

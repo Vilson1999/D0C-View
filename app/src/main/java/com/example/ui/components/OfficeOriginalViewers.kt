@@ -130,7 +130,10 @@ private fun isDarkRgb(rgb: Int): Boolean {
 fun OfficeOriginalWordPaperCard(
     page: WordPage,
     layout: OfficePageLayout,
-    fontSizeSp: Float
+    fontSizeSp: Float,
+    lineSpacingMult: Float = 1.4f,
+    justifyBodyText: Boolean = false,
+    darkPaper: Boolean = false
 ) {
     val padLeft = (layout.marginLeftPt * 0.36f).coerceIn(12f, 36f).dp
     val padRight = (layout.marginRightPt * 0.36f).coerceIn(12f, 36f).dp
@@ -138,6 +141,11 @@ fun OfficeOriginalWordPaperCard(
     val padBottom = (layout.marginBottomPt * 0.30f).coerceIn(12f, 30f).dp
     val maxWidthDp = if (layout.isLandscape) 860.dp else 700.dp
     val aspect = (layout.widthPt / layout.heightPt.coerceAtLeast(1f)).coerceIn(0.55f, 1.9f)
+    val paperBg = if (darkPaper) Color(0xFF1E293B) else Color.White
+    val paperInk = if (darkPaper) Color(0xFFF1F5F9) else PaperInkPrimary
+    val paperMuted = if (darkPaper) Color(0xFF94A3B8) else PaperInkMuted
+    val paperBorderColor = if (darkPaper) Color(0xFF334155) else PaperBorder
+    val dividerColor = if (darkPaper) Color(0xFF334155) else Color(0xFFE2E8F0)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -148,8 +156,8 @@ fun OfficeOriginalWordPaperCard(
         val minPageHeight = (minOf(maxWidth, maxWidthDp) / aspect).coerceIn(190.dp, 980.dp)
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = Color.White,
-            border = BorderStroke(1.dp, PaperBorder),
+            color = paperBg,
+            border = BorderStroke(1.dp, paperBorderColor),
             shadowElevation = 3.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -171,18 +179,21 @@ fun OfficeOriginalWordPaperCard(
                 Text(
                     text = "Page ${page.pageNumber}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = PaperInkMuted
+                    color = paperMuted
                 )
             }
-            HorizontalDivider(color = Color(0xFFE2E8F0))
+            HorizontalDivider(color = dividerColor)
 
             page.blocks.forEach { block ->
                 WordRichBlockContent(
                     block = block,
                     baseFontSizeSp = fontSizeSp,
-                    defaultInkColor = PaperInkPrimary,
+                    defaultInkColor = paperInk,
                     accentColor = Color(0xFF2563EB),
-                    borderColor = PaperBorder
+                    borderColor = paperBorderColor,
+                    lineSpacingOverride = lineSpacingMult,
+                    justifyBodyText = justifyBodyText,
+                    darkPaper = darkPaper
                 )
             }
         }
@@ -196,7 +207,9 @@ fun OfficeOriginalSlideCard(
     totalSlides: Int,
     layout: OfficePageLayout,
     accentColor: Color,
-    showNotes: Boolean = true
+    showNotes: Boolean = true,
+    baseFontSizeSp: Float = 15f,
+    showSlideNumbers: Boolean = true
 ) {
     val slideBg = slide.backgroundRgb?.let(::rgbIntToColor) ?: Color.White
     val isDarkBg = slide.backgroundRgb?.let(::isDarkRgb) ?: false
@@ -240,12 +253,14 @@ fun OfficeOriginalSlideCard(
                         .padding(horizontal = padH, vertical = padV),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "SLIDE ${slide.slideNumber} OF $totalSlides",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accentColor,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (showSlideNumbers) {
+                        Text(
+                            text = "SLIDE ${slide.slideNumber} OF $totalSlides",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
                     if (slide.blocks.isNotEmpty()) {
                         slide.blocks.forEachIndexed { idx, block ->
@@ -256,7 +271,7 @@ fun OfficeOriginalSlideCard(
                             }
                             WordRichBlockContent(
                                 block = effectiveBlock,
-                                baseFontSizeSp = 15f,
+                                baseFontSizeSp = baseFontSizeSp,
                                 defaultInkColor = primaryInk,
                                 accentColor = accentColor,
                                 borderColor = if (isDarkBg) Color(0xFF475569) else PaperBorder
@@ -268,7 +283,10 @@ fun OfficeOriginalSlideCard(
                     } else {
                         Text(
                             text = slide.title,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = (baseFontSizeSp + 6f).sp,
+                                lineHeight = ((baseFontSizeSp + 6f) * 1.25f).sp
+                            ),
                             color = primaryInk
                         )
                         if (slide.bodyLines.isNotEmpty()) {
@@ -279,10 +297,18 @@ fun OfficeOriginalSlideCard(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(text = "•", color = accentColor, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "•",
+                                            color = accentColor,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = baseFontSizeSp.sp
+                                        )
                                         Text(
                                             text = line,
-                                            style = MaterialTheme.typography.bodyLarge,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontSize = baseFontSizeSp.sp,
+                                                lineHeight = (baseFontSizeSp * 1.4f).sp
+                                            ),
                                             color = primaryInk,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -327,7 +353,10 @@ fun WordRichBlockContent(
     baseFontSizeSp: Float,
     defaultInkColor: Color,
     accentColor: Color,
-    borderColor: Color
+    borderColor: Color,
+    lineSpacingOverride: Float? = null,
+    justifyBodyText: Boolean = false,
+    darkPaper: Boolean = false
 ) {
     if (block.image != null) {
         val img = block.image
@@ -376,7 +405,8 @@ fun WordRichBlockContent(
             hasBorders = block.tableHasBorders,
             baseFontSizeSp = baseFontSizeSp,
             defaultInkColor = defaultInkColor,
-            borderColor = borderColor
+            borderColor = borderColor,
+            darkPaper = darkPaper
         )
         return
     }
@@ -388,16 +418,26 @@ fun WordRichBlockContent(
         block.isHeading -> (baseFontSizeSp + 1.5f)
         else -> baseFontSizeSp
     }
-    val textAlign = when (block.alignment) {
+    val resolvedDocAlignment = if (
+        justifyBodyText &&
+        !block.isHeading &&
+        !block.isBullet &&
+        block.alignment == DocAlignment.LEFT
+    ) {
+        DocAlignment.JUSTIFY
+    } else {
+        block.alignment
+    }
+    val textAlign = when (resolvedDocAlignment) {
         DocAlignment.LEFT -> TextAlign.Start
         DocAlignment.CENTER -> TextAlign.Center
         DocAlignment.RIGHT -> TextAlign.End
         DocAlignment.JUSTIFY -> TextAlign.Justify
     }
     val indentDp = (block.leftIndentPt * 0.35f).coerceIn(0f, 48f).dp
-    val lineMult = block.lineSpacingMult?.coerceIn(1.05f, 2.0f) ?: 1.4f
+    val lineMult = (block.lineSpacingMult ?: lineSpacingOverride ?: 1.4f).coerceIn(1.05f, 2.0f)
 
-    val annotated = remember(block, effectiveSizeSp, defaultInkColor) {
+    val annotated = remember(block, effectiveSizeSp, defaultInkColor, darkPaper) {
         buildAnnotatedString {
             if (block.isBullet) {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
@@ -409,7 +449,11 @@ fun WordRichBlockContent(
                     val runSize = run.fontSizePt?.let { (it * (baseFontSizeSp / 15f)).coerceIn(10f, 34f) }
                     val runColor = run.colorRgb?.let { rgb ->
                         val raw = rgbIntToColor(rgb)
-                        if (isDarkRgb(rgb) && defaultInkColor == Color.White) Color.White else raw
+                        if (isDarkRgb(rgb) && (defaultInkColor == Color.White || darkPaper)) {
+                            defaultInkColor
+                        } else {
+                            raw
+                        }
                     } ?: defaultInkColor
                     val decor = when {
                         run.isUnderline && run.isStrike -> TextDecoration.Underline + TextDecoration.LineThrough
@@ -465,8 +509,11 @@ private fun WordTableContent(
     hasBorders: Boolean,
     baseFontSizeSp: Float,
     defaultInkColor: Color,
-    borderColor: Color
+    borderColor: Color,
+    darkPaper: Boolean = false
 ) {
+    val headerBg = if (darkPaper) Color(0xFF334155) else Color(0xFFF1F5F9)
+    val headerInk = if (darkPaper) Color(0xFFF1F5F9) else PaperInkPrimary
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -484,7 +531,7 @@ private fun WordTableContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
-                        if (row.isHeader) Modifier.background(Color(0xFFF1F5F9))
+                        if (row.isHeader) Modifier.background(headerBg)
                         else Modifier
                     )
             ) {
@@ -492,7 +539,7 @@ private fun WordTableContent(
                     val cellBg = cell.backgroundRgb?.let(::rgbIntToColor)
                     val cellInk = when {
                         cell.backgroundRgb != null -> if (isDarkRgb(cell.backgroundRgb)) Color.White else PaperInkPrimary
-                        row.isHeader -> PaperInkPrimary
+                        row.isHeader -> headerInk
                         else -> defaultInkColor
                     }
                     Box(
@@ -517,7 +564,8 @@ private fun WordTableContent(
                                     baseFontSizeSp = (baseFontSizeSp - 1.5f).coerceAtLeast(10f),
                                     defaultInkColor = cellInk,
                                     accentColor = Color(0xFF2563EB),
-                                    borderColor = borderColor
+                                    borderColor = borderColor,
+                                    darkPaper = darkPaper
                                 )
                             }
                         }
@@ -719,7 +767,10 @@ fun OfficeOriginalExcelContent(
     onZoomInteraction: () -> Unit,
     onToggleUi: () -> Unit,
     pillColor: Color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.50f),
-    pillContentColor: Color = MaterialTheme.colorScheme.onBackground
+    pillContentColor: Color = MaterialTheme.colorScheme.onBackground,
+    wrapCellText: Boolean = true,
+    highlightHeaderRow: Boolean = true,
+    alternateRowShading: Boolean = true
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
     var selectedSheetIdx by remember(workbook) { mutableIntStateOf(0) }
@@ -935,8 +986,8 @@ fun OfficeOriginalExcelContent(
                                     Row(
                                         modifier = Modifier.background(
                                             when {
-                                                row.isHeaderLikely -> Color(0xFFECFDF5)
-                                                rIdx % 2 == 1 -> Color(0xFFF8FAFC)
+                                                highlightHeaderRow && row.isHeaderLikely -> Color(0xFFECFDF5)
+                                                alternateRowShading && rIdx % 2 == 1 -> Color(0xFFF8FAFC)
                                                 else -> Color.White
                                             }
                                         )
@@ -994,12 +1045,16 @@ fun OfficeOriginalExcelContent(
                                                     Text(
                                                         text = cell.text,
                                                         fontSize = cellFont.sp,
-                                                        fontWeight = if (cell.isBold || row.isHeaderLikely) FontWeight.Bold else FontWeight.Normal,
+                                                        fontWeight = if (cell.isBold || (highlightHeaderRow && row.isHeaderLikely)) {
+                                                            FontWeight.Bold
+                                                        } else {
+                                                            FontWeight.Normal
+                                                        },
                                                         fontStyle = if (cell.isItalic) FontStyle.Italic else FontStyle.Normal,
                                                         color = ink,
                                                         textAlign = align,
-                                                        softWrap = true,
-                                                        maxLines = 4,
+                                                        softWrap = wrapCellText,
+                                                        maxLines = if (wrapCellText) 4 else 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.fillMaxWidth()
                                                     )

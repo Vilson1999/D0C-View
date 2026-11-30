@@ -17,6 +17,12 @@ enum class DocumentViewOrientation(val label: String) {
     LANDSCAPE("Landscape")
 }
 
+enum class PdfRenderQuality(val label: String, val scaleFactor: Float) {
+    ECO("Eco (Fast)", 0.75f),
+    STANDARD("Standard", 1.0f),
+    ULTRA("Ultra HD", 1.5f)
+}
+
 data class AppSettings(
     val selectedCategory: DocType = DocType.PDF,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -41,24 +47,36 @@ data class AppSettings(
     val pdfViewOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
     val pdfInvertInDarkMode: Boolean = false,
     val pdfDoubleTapZoom: Float = 2f,
+    val pdfRenderQuality: PdfRenderQuality = PdfRenderQuality.STANDARD,
+    val pdfRememberLastPage: Boolean = true,
+    val pdfKeepScreenOn: Boolean = false,
     // DOCX folder settings
     val docxRenderFormat: OfficeRenderFormat = OfficeRenderFormat.PDF,
     val docxPageViewMode: PageViewMode = PageViewMode.SINGLE_PAGE,
     val docxViewOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
     val docxOrgZoomScale: Float = 1f,
     val docxFontSizeSp: Float = 15f,
+    val docxLineSpacing: Float = 1.4f,
+    val docxJustifyText: Boolean = false,
+    val docxDarkPaperInDarkMode: Boolean = false,
     // XLSX folder settings
     val xlsxRenderFormat: OfficeRenderFormat = OfficeRenderFormat.PDF,
     val xlsxPageViewMode: PageViewMode = PageViewMode.SINGLE_PAGE,
     val xlsxViewOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
     val xlsxOrgZoomScale: Float = 1f,
     val xlsxFontSizeSp: Float = 14f,
+    val xlsxWrapCellText: Boolean = true,
+    val xlsxHighlightHeaderRow: Boolean = true,
+    val xlsxAlternateRowShading: Boolean = true,
     // PPT folder settings
     val pptRenderFormat: OfficeRenderFormat = OfficeRenderFormat.PDF,
     val pptPageViewMode: PageViewMode = PageViewMode.SINGLE_PAGE,
     val pptViewOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
     val pptOrgZoomScale: Float = 1f,
     val showPptSpeakerNotes: Boolean = true,
+    val pptFontSizeSp: Float = 15f,
+    val pptShowSlideNumbers: Boolean = true,
+    val pptKeepScreenOn: Boolean = false,
     // TEXT folder settings
     val textRenderFormat: OfficeRenderFormat = OfficeRenderFormat.PDF,
     val textPageViewMode: PageViewMode = PageViewMode.SINGLE_PAGE,
@@ -67,6 +85,9 @@ data class AppSettings(
     val textWordWrap: Boolean = true,
     val textMonospace: Boolean = true,
     val textFontSizeSp: Float = 14f,
+    val textTabSize: Int = 4,
+    val textLineSpacing: Float = 1.45f,
+    val textLinesPerPage: Int = 42,
     val visibleDocTypes: Set<DocType> = DEFAULT_VISIBLE_DOC_TYPES,
     val customFolderUris: Set<String> = emptySet(),
     val importedFileUris: Set<String> = emptySet()
@@ -101,6 +122,12 @@ data class AppSettings(
         DocType.PPT -> pptOrgZoomScale
         DocType.TEXT -> textOrgZoomScale
         DocType.PDF -> 1f
+    }
+
+    fun keepScreenOnFor(type: DocType): Boolean = when (type) {
+        DocType.PDF -> pdfKeepScreenOn
+        DocType.PPT -> pptKeepScreenOn
+        else -> false
     }
 
     companion object {

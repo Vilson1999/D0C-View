@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,6 +15,7 @@ import com.example.model.DocType
 import com.example.model.DocumentViewOrientation
 import com.example.model.OfficeRenderFormat
 import com.example.model.PageViewMode
+import com.example.model.PdfRenderQuality
 import com.example.model.SortOption
 import com.example.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -46,21 +48,33 @@ class SettingsRepository(private val context: Context) {
         val PDF_VIEW_ORIENTATION = stringPreferencesKey("pdf_view_orientation")
         val PDF_INVERT_DARK = booleanPreferencesKey("pdf_invert_dark")
         val PDF_DOUBLE_TAP_ZOOM = floatPreferencesKey("pdf_double_tap_zoom")
+        val PDF_RENDER_QUALITY = stringPreferencesKey("pdf_render_quality")
+        val PDF_REMEMBER_LAST_PAGE = booleanPreferencesKey("pdf_remember_last_page")
+        val PDF_KEEP_SCREEN_ON = booleanPreferencesKey("pdf_keep_screen_on")
         val DOCX_RENDER_FORMAT = stringPreferencesKey("docx_render_format")
         val DOCX_PAGE_VIEW_MODE = stringPreferencesKey("docx_page_view_mode")
         val DOCX_VIEW_ORIENTATION = stringPreferencesKey("docx_view_orientation")
         val DOCX_ORG_ZOOM_SCALE = floatPreferencesKey("docx_org_zoom_scale")
         val DOCX_FONT_SIZE_SP = floatPreferencesKey("docx_font_size_sp")
+        val DOCX_LINE_SPACING = floatPreferencesKey("docx_line_spacing")
+        val DOCX_JUSTIFY_TEXT = booleanPreferencesKey("docx_justify_text")
+        val DOCX_DARK_PAPER = booleanPreferencesKey("docx_dark_paper")
         val XLSX_RENDER_FORMAT = stringPreferencesKey("xlsx_render_format")
         val XLSX_PAGE_VIEW_MODE = stringPreferencesKey("xlsx_page_view_mode")
         val XLSX_VIEW_ORIENTATION = stringPreferencesKey("xlsx_view_orientation")
         val XLSX_ORG_ZOOM_SCALE = floatPreferencesKey("xlsx_org_zoom_scale")
         val XLSX_FONT_SIZE_SP = floatPreferencesKey("xlsx_font_size_sp")
+        val XLSX_WRAP_CELL_TEXT = booleanPreferencesKey("xlsx_wrap_cell_text")
+        val XLSX_HIGHLIGHT_HEADER = booleanPreferencesKey("xlsx_highlight_header")
+        val XLSX_ALTERNATE_ROW_SHADING = booleanPreferencesKey("xlsx_alternate_row_shading")
         val PPT_RENDER_FORMAT = stringPreferencesKey("ppt_render_format")
         val PPT_PAGE_VIEW_MODE = stringPreferencesKey("ppt_page_view_mode")
         val PPT_VIEW_ORIENTATION = stringPreferencesKey("ppt_view_orientation")
         val PPT_ORG_ZOOM_SCALE = floatPreferencesKey("ppt_org_zoom_scale")
         val SHOW_PPT_SPEAKER_NOTES = booleanPreferencesKey("show_ppt_speaker_notes")
+        val PPT_FONT_SIZE_SP = floatPreferencesKey("ppt_font_size_sp")
+        val PPT_SHOW_SLIDE_NUMBERS = booleanPreferencesKey("ppt_show_slide_numbers")
+        val PPT_KEEP_SCREEN_ON = booleanPreferencesKey("ppt_keep_screen_on")
         val TEXT_RENDER_FORMAT = stringPreferencesKey("text_render_format")
         val TEXT_PAGE_VIEW_MODE = stringPreferencesKey("text_page_view_mode")
         val TEXT_VIEW_ORIENTATION = stringPreferencesKey("text_view_orientation")
@@ -68,6 +82,9 @@ class SettingsRepository(private val context: Context) {
         val TEXT_WORD_WRAP = booleanPreferencesKey("text_word_wrap")
         val TEXT_MONOSPACE = booleanPreferencesKey("text_monospace")
         val TEXT_FONT_SIZE_SP = floatPreferencesKey("text_font_size_sp")
+        val TEXT_TAB_SIZE = intPreferencesKey("text_tab_size")
+        val TEXT_LINE_SPACING = floatPreferencesKey("text_line_spacing")
+        val TEXT_LINES_PER_PAGE = intPreferencesKey("text_lines_per_page")
         val CUSTOM_FOLDER_URIS = stringSetPreferencesKey("custom_folder_uris")
         val IMPORTED_FILE_URIS = stringSetPreferencesKey("imported_file_uris")
         val HIDDEN_DOC_TYPES = stringSetPreferencesKey("hidden_doc_types")
@@ -113,6 +130,11 @@ class SettingsRepository(private val context: Context) {
             pdfViewOrientation = parseOrientation(prefs[Keys.PDF_VIEW_ORIENTATION]),
             pdfInvertInDarkMode = prefs[Keys.PDF_INVERT_DARK] ?: false,
             pdfDoubleTapZoom = (prefs[Keys.PDF_DOUBLE_TAP_ZOOM] ?: 2f).coerceIn(1.5f, 3.5f),
+            pdfRenderQuality = prefs[Keys.PDF_RENDER_QUALITY]?.let {
+                runCatching { PdfRenderQuality.valueOf(it) }.getOrNull()
+            } ?: PdfRenderQuality.STANDARD,
+            pdfRememberLastPage = prefs[Keys.PDF_REMEMBER_LAST_PAGE] ?: true,
+            pdfKeepScreenOn = prefs[Keys.PDF_KEEP_SCREEN_ON] ?: false,
             docxRenderFormat = prefs[Keys.DOCX_RENDER_FORMAT]?.let {
                 runCatching { OfficeRenderFormat.valueOf(it) }.getOrNull()
             } ?: defaultOfficeFormat,
@@ -120,6 +142,9 @@ class SettingsRepository(private val context: Context) {
             docxViewOrientation = parseOrientation(prefs[Keys.DOCX_VIEW_ORIENTATION]),
             docxOrgZoomScale = (prefs[Keys.DOCX_ORG_ZOOM_SCALE] ?: 1f).coerceIn(1f, 4f),
             docxFontSizeSp = (prefs[Keys.DOCX_FONT_SIZE_SP] ?: prefs[Keys.READER_FONT_SIZE_SP] ?: 15f).coerceIn(11f, 24f),
+            docxLineSpacing = (prefs[Keys.DOCX_LINE_SPACING] ?: 1.4f).coerceIn(1.1f, 2.0f),
+            docxJustifyText = prefs[Keys.DOCX_JUSTIFY_TEXT] ?: false,
+            docxDarkPaperInDarkMode = prefs[Keys.DOCX_DARK_PAPER] ?: false,
             xlsxRenderFormat = prefs[Keys.XLSX_RENDER_FORMAT]?.let {
                 runCatching { OfficeRenderFormat.valueOf(it) }.getOrNull()
             } ?: defaultOfficeFormat,
@@ -127,6 +152,9 @@ class SettingsRepository(private val context: Context) {
             xlsxViewOrientation = parseOrientation(prefs[Keys.XLSX_VIEW_ORIENTATION]),
             xlsxOrgZoomScale = (prefs[Keys.XLSX_ORG_ZOOM_SCALE] ?: 1f).coerceIn(1f, 4f),
             xlsxFontSizeSp = (prefs[Keys.XLSX_FONT_SIZE_SP] ?: 14f).coerceIn(11f, 22f),
+            xlsxWrapCellText = prefs[Keys.XLSX_WRAP_CELL_TEXT] ?: true,
+            xlsxHighlightHeaderRow = prefs[Keys.XLSX_HIGHLIGHT_HEADER] ?: true,
+            xlsxAlternateRowShading = prefs[Keys.XLSX_ALTERNATE_ROW_SHADING] ?: true,
             pptRenderFormat = prefs[Keys.PPT_RENDER_FORMAT]?.let {
                 runCatching { OfficeRenderFormat.valueOf(it) }.getOrNull()
             } ?: defaultOfficeFormat,
@@ -134,6 +162,9 @@ class SettingsRepository(private val context: Context) {
             pptViewOrientation = parseOrientation(prefs[Keys.PPT_VIEW_ORIENTATION]),
             pptOrgZoomScale = (prefs[Keys.PPT_ORG_ZOOM_SCALE] ?: 1f).coerceIn(1f, 4f),
             showPptSpeakerNotes = prefs[Keys.SHOW_PPT_SPEAKER_NOTES] ?: true,
+            pptFontSizeSp = (prefs[Keys.PPT_FONT_SIZE_SP] ?: 15f).coerceIn(12f, 22f),
+            pptShowSlideNumbers = prefs[Keys.PPT_SHOW_SLIDE_NUMBERS] ?: true,
+            pptKeepScreenOn = prefs[Keys.PPT_KEEP_SCREEN_ON] ?: false,
             textRenderFormat = prefs[Keys.TEXT_RENDER_FORMAT]?.let {
                 runCatching { OfficeRenderFormat.valueOf(it) }.getOrNull()
             } ?: OfficeRenderFormat.PDF,
@@ -143,6 +174,9 @@ class SettingsRepository(private val context: Context) {
             textWordWrap = prefs[Keys.TEXT_WORD_WRAP] ?: true,
             textMonospace = prefs[Keys.TEXT_MONOSPACE] ?: true,
             textFontSizeSp = (prefs[Keys.TEXT_FONT_SIZE_SP] ?: prefs[Keys.READER_FONT_SIZE_SP] ?: 14f).coerceIn(11f, 24f),
+            textTabSize = (prefs[Keys.TEXT_TAB_SIZE] ?: 4).coerceIn(2, 8),
+            textLineSpacing = (prefs[Keys.TEXT_LINE_SPACING] ?: 1.45f).coerceIn(1.1f, 2.0f),
+            textLinesPerPage = (prefs[Keys.TEXT_LINES_PER_PAGE] ?: 42).coerceIn(20, 80),
             visibleDocTypes = DocType.entries.filterNotTo(LinkedHashSet()) { it.name in hiddenTypeNames },
             customFolderUris = prefs[Keys.CUSTOM_FOLDER_URIS] ?: emptySet(),
             importedFileUris = prefs[Keys.IMPORTED_FILE_URIS] ?: emptySet()
@@ -217,6 +251,18 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.PDF_DOUBLE_TAP_ZOOM] = zoom.coerceIn(1.5f, 3.5f) }
     }
 
+    suspend fun setPdfRenderQuality(quality: PdfRenderQuality) {
+        context.dataStore.edit { it[Keys.PDF_RENDER_QUALITY] = quality.name }
+    }
+
+    suspend fun setPdfRememberLastPage(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PDF_REMEMBER_LAST_PAGE] = enabled }
+    }
+
+    suspend fun setPdfKeepScreenOn(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PDF_KEEP_SCREEN_ON] = enabled }
+    }
+
     suspend fun setDocxRenderFormat(format: OfficeRenderFormat) {
         context.dataStore.edit { it[Keys.DOCX_RENDER_FORMAT] = format.name }
     }
@@ -235,6 +281,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDocxFontSizeSp(sizeSp: Float) {
         context.dataStore.edit { it[Keys.DOCX_FONT_SIZE_SP] = sizeSp.coerceIn(11f, 24f) }
+    }
+
+    suspend fun setDocxLineSpacing(spacing: Float) {
+        context.dataStore.edit { it[Keys.DOCX_LINE_SPACING] = spacing.coerceIn(1.1f, 2.0f) }
+    }
+
+    suspend fun setDocxJustifyText(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DOCX_JUSTIFY_TEXT] = enabled }
+    }
+
+    suspend fun setDocxDarkPaperInDarkMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DOCX_DARK_PAPER] = enabled }
     }
 
     suspend fun setXlsxRenderFormat(format: OfficeRenderFormat) {
@@ -257,6 +315,18 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.XLSX_FONT_SIZE_SP] = sizeSp.coerceIn(11f, 22f) }
     }
 
+    suspend fun setXlsxWrapCellText(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.XLSX_WRAP_CELL_TEXT] = enabled }
+    }
+
+    suspend fun setXlsxHighlightHeaderRow(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.XLSX_HIGHLIGHT_HEADER] = enabled }
+    }
+
+    suspend fun setXlsxAlternateRowShading(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.XLSX_ALTERNATE_ROW_SHADING] = enabled }
+    }
+
     suspend fun setPptRenderFormat(format: OfficeRenderFormat) {
         context.dataStore.edit { it[Keys.PPT_RENDER_FORMAT] = format.name }
     }
@@ -275,6 +345,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setShowPptSpeakerNotes(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_PPT_SPEAKER_NOTES] = enabled }
+    }
+
+    suspend fun setPptFontSizeSp(sizeSp: Float) {
+        context.dataStore.edit { it[Keys.PPT_FONT_SIZE_SP] = sizeSp.coerceIn(12f, 22f) }
+    }
+
+    suspend fun setPptShowSlideNumbers(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PPT_SHOW_SLIDE_NUMBERS] = enabled }
+    }
+
+    suspend fun setPptKeepScreenOn(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PPT_KEEP_SCREEN_ON] = enabled }
     }
 
     suspend fun setTextRenderFormat(format: OfficeRenderFormat) {
@@ -303,6 +385,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setTextFontSizeSp(sizeSp: Float) {
         context.dataStore.edit { it[Keys.TEXT_FONT_SIZE_SP] = sizeSp.coerceIn(11f, 24f) }
+    }
+
+    suspend fun setTextTabSize(tabSize: Int) {
+        context.dataStore.edit { it[Keys.TEXT_TAB_SIZE] = tabSize.coerceIn(2, 8) }
+    }
+
+    suspend fun setTextLineSpacing(spacing: Float) {
+        context.dataStore.edit { it[Keys.TEXT_LINE_SPACING] = spacing.coerceIn(1.1f, 2.0f) }
+    }
+
+    suspend fun setTextLinesPerPage(linesPerPage: Int) {
+        context.dataStore.edit { it[Keys.TEXT_LINES_PER_PAGE] = linesPerPage.coerceIn(20, 80) }
     }
 
     suspend fun setPageViewModeForType(type: DocType, mode: PageViewMode) {

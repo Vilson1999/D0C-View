@@ -59,6 +59,7 @@ class DocumentCacheManager(private val context: Context) {
     private val cacheRoot: File get() = context.cacheDir
     private val indexFile: File get() = File(cacheRoot, INDEX_FILE_NAME)
     private val recentsFile: File get() = File(cacheRoot, RECENTS_FILE_NAME)
+    private val lastPagesFile: File get() = File(cacheRoot, LAST_PAGES_FILE_NAME)
     private val pdfPagesDir: File get() = File(cacheRoot, PDF_PAGES_DIR)
     private val parsedDocsDir: File get() = File(cacheRoot, PARSED_DOCS_DIR)
     private val convertedPdfsDir: File get() = File(cacheRoot, CONVERTED_PDFS_DIR)
@@ -79,6 +80,21 @@ class DocumentCacheManager(private val context: Context) {
     fun loadRecentDocIds(limit: Int = 8): List<String> {
         synchronized(recentsLock) {
             return loadRecentIdsFromFile(recentsFile, limit)
+        }
+    }
+
+    fun saveLastPage(doc: DocumentItem, pageIndex: Int) {
+        val safePage = pageIndex.coerceAtLeast(0)
+        val key = docKey(doc)
+        synchronized(lastPagesLock) {
+            saveLastPageToFile(lastPagesFile, key, safePage)
+        }
+    }
+
+    fun loadLastPage(doc: DocumentItem): Int {
+        val key = docKey(doc)
+        synchronized(lastPagesLock) {
+            return loadLastPageFromFile(lastPagesFile, key)
         }
     }
 
@@ -312,6 +328,7 @@ class DocumentCacheManager(private val context: Context) {
     companion object {
         const val INDEX_FILE_NAME = "doc_index_v1.tsv"
         const val RECENTS_FILE_NAME = "recent_docs_v1.tsv"
+        const val LAST_PAGES_FILE_NAME = "last_pages_v1.tsv"
         const val PDF_PAGES_DIR = "pdf_pages"
         const val PARSED_DOCS_DIR = "parsed_docs"
         const val CONVERTED_PDFS_DIR = "converted_pdfs"
@@ -325,11 +342,13 @@ class DocumentCacheManager(private val context: Context) {
         private const val KIND_TEXT = 4
         private const val MAX_SINGLE_PARSED_CACHE_BYTES = 3L * 1024L * 1024L
         private const val MAX_RECENT_DOCS = 12
+        private const val MAX_LAST_PAGE_ENTRIES = 100
         private const val AUTO_PRUNE_MAX_BYTES = 16L * 1024L * 1024L
         private const val STANDARD_MAX_BYTES = 32L * 1024L * 1024L
         private const val DEFAULT_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
 
         private val recentsLock = Any()
+        private val lastPagesLock = Any()
         private val diskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val inFlightDiskBitmapWrites: MutableSet<String> = Collections.synchronizedSet(HashSet())
         private val memoryParsedCache = object : LruCache<String, ParsedDocument>(12) {}
@@ -369,6 +388,58 @@ class DocumentCacheManager(private val context: Context) {
             }.onFailure {
                 runCatching { tmp.delete() }
             }
+        }
+
+        internal fun saveLastPageToFile(
+            file: File,
+            docKey: String,
+            pageIndex: Int,
+            maxEntries: Int = MAX_LAST_PAGE_ENTRIES
+        ) {
+            if (docKey.isBlank()) return
+            file.parentFile?.let { if (!it.exists()) it.mkdirs() }
+            val existing = loadLastPageMapFromFile(file).toMutableMap()
+            existing.remove(docKey)
+            val ordered = LinkedHashMap<String, Int>()
+            ordered[docKey] = pageIndex.coerceAtLeast(0)
+            for ((k, v) in existing) {
+                if (ordered.size >= maxEntries) break
+                ordered[k] = v
+            }
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            runCatching {
+                tmp.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    for ((k, v) in ordered) {
+                        writer.append(k).append('\t').append(v.toString()).append('\n')
+                    }
+                }
+                if (file.exists()) file.delete()
+                tmp.renameTo(file)
+            }.onFailure {
+                runCatching { tmp.delete() }
+            }
+        }
+
+        internal fun loadLastPageFromFile(file: File, docKey: String): Int {
+            return loadLastPageMapFromFile(file)[docKey]?.coerceAtLeast(0) ?: 0
+        }
+
+        private fun loadLastPageMapFromFile(file: File): Map<String, Int> {
+            if (!file.exists() || !file.isFile) return emptyMap()
+            return runCatching {
+                val map = LinkedHashMap<String, Int>()
+                file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        val tab = line.indexOf('\t')
+                        if (tab > 0) {
+                            val key = line.substring(0, tab)
+                            val page = line.substring(tab + 1).toIntOrNull()
+                            if (page != null && page >= 0) map[key] = page
+                        }
+                    }
+                }
+                map
+            }.getOrDefault(emptyMap())
         }
 
         internal fun loadRecentIdsFromFile(file: File, limit: Int = MAX_RECENT_DOCS): List<String> {
@@ -626,11 +697,12 @@ class DocumentCacheManager(private val context: Context) {
             if (!cacheRoot.exists()) return 0L
             val minValidTime = nowMs - maxAgeMs
 
-            // 1. Delete stray root temp/unknown files while preserving index, recents, and managed dirs
+            // 1. Delete stray root temp/unknown files while preserving index, recents, last-pages, and managed dirs
             cacheRoot.listFiles()?.forEach { child ->
                 when (child.name) {
                     INDEX_FILE_NAME,
                     RECENTS_FILE_NAME,
+                    LAST_PAGES_FILE_NAME,
                     PDF_PAGES_DIR,
                     PARSED_DOCS_DIR,
                     CONVERTED_PDFS_DIR,
@@ -663,7 +735,8 @@ class DocumentCacheManager(private val context: Context) {
             // 3. Enforce bounded LRU cache budget (delete oldest-used entries first)
             val indexBytes = File(cacheRoot, INDEX_FILE_NAME).takeIf { it.isFile }?.length() ?: 0L
             val recentsBytes = File(cacheRoot, RECENTS_FILE_NAME).takeIf { it.isFile }?.length() ?: 0L
-            var totalBytes = indexBytes + recentsBytes + managedFiles.sumOf { it.length() }
+            val lastPagesBytes = File(cacheRoot, LAST_PAGES_FILE_NAME).takeIf { it.isFile }?.length() ?: 0L
+            var totalBytes = indexBytes + recentsBytes + lastPagesBytes + managedFiles.sumOf { it.length() }
             if (totalBytes > maxCacheBytes) {
                 val targetBytes = (maxCacheBytes * 85L) / 100L
                 val lruSorted = managedFiles.sortedBy { it.lastModified() }

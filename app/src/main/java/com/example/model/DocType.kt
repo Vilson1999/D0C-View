@@ -35,10 +35,12 @@ enum class DocType(
     ),
     DOC(
         label = "DOC",
-        extensions = setOf("doc", "docx", "rtf"),
+        extensions = setOf("doc", "docx", "docm", "dotx", "dot", "rtf"),
         mimeTypes = setOf(
             "application/msword",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-word.document.macroenabled.12",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
             "application/rtf",
             "text/rtf"
         ),
@@ -48,12 +50,13 @@ enum class DocType(
     ),
     EXCEL(
         label = "EXCEL",
-        extensions = setOf("xlsx", "xlsm", "xls", "xltx"),
+        extensions = setOf("xlsx", "xlsm", "xls", "xltx", "xlt", "xltm"),
         mimeTypes = setOf(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-excel",
             "application/vnd.ms-excel.sheet.macroenabled.12",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+            "application/vnd.ms-excel.template.macroenabled.12"
         ),
         pillColor = ExcelPillColor,
         tintLight = ExcelPillTintLight,
@@ -61,10 +64,13 @@ enum class DocType(
     ),
     PPT(
         label = "PPT",
-        extensions = setOf("ppt", "pptx"),
+        extensions = setOf("ppt", "pptx", "pptm", "potx", "ppsx", "pps"),
         mimeTypes = setOf(
             "application/vnd.ms-powerpoint",
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+            "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+            "application/vnd.openxmlformats-officedocument.presentationml.template"
         ),
         pillColor = PptPillColor,
         tintLight = PptPillTintLight,
@@ -72,12 +78,15 @@ enum class DocType(
     ),
     TEXT(
         label = "TEXT",
-        extensions = setOf("txt", "log", "md", "csv", "json", "ini", "cfg"),
+        extensions = setOf("txt", "log", "md", "csv", "tsv", "json", "ini", "cfg", "conf", "yaml", "yml", "properties"),
         mimeTypes = setOf(
             "text/plain",
             "text/csv",
+            "text/tab-separated-values",
             "text/comma-separated-values",
             "text/markdown",
+            "text/yaml",
+            "application/x-yaml",
             "application/json"
         ),
         pillColor = TextPillColor,

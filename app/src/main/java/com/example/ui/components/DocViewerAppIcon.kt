@@ -12,17 +12,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
  * Pure Kotlin Compose vector/Canvas app icon for D0C View:
  * Clean white backdrop with frosted glassmorphic grey folder pocket,
- * stacked category sheets, and a frosted glass magnifier.
+ * stacked category sheets, and centered DOC lettering.
  */
 @Composable
 fun DocViewerAppIcon(
@@ -30,6 +33,7 @@ fun DocViewerAppIcon(
     size: Dp = 180.dp
 ) {
     val shape = RoundedCornerShape(size * 0.22f)
+    val textMeasurer = rememberTextMeasurer()
     Canvas(
         modifier = modifier
             .size(size)
@@ -182,41 +186,28 @@ fun DocViewerAppIcon(
             style = Stroke(width = w * 0.014f)
         )
 
-        // Frosted glass magnifying glass centered on the grey pocket
-        val lensCenter = Offset(w * 0.485f, h * 0.665f)
-        val lensRadius = w * 0.082f
-        val strokeWidth = w * 0.032f
-
-        drawCircle(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.45f),
-                    Color(0xFFDBEAFE).copy(alpha = 0.25f)
-                ),
-                start = Offset(lensCenter.x - lensRadius, lensCenter.y - lensRadius),
-                end = Offset(lensCenter.x + lensRadius, lensCenter.y + lensRadius)
-            ),
-            radius = lensRadius,
-            center = lensCenter
+        // Crisp bold "DOC" text centered on the grey pocket
+        val docLayoutResult = textMeasurer.measure(
+            text = "DOC",
+            style = TextStyle(
+                color = Color.White.copy(alpha = 0.95f),
+                fontSize = (w * 0.175f).toSp(),
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (w * 0.012f).toSp()
+            )
         )
-        drawCircle(
-            color = Color.White.copy(alpha = 0.92f),
-            radius = lensRadius,
-            center = lensCenter,
-            style = Stroke(width = strokeWidth)
+        val textTopLeft = Offset(
+            x = (w - docLayoutResult.size.width) / 2f,
+            y = pocketStepY + (pocketBottom - pocketStepY - docLayoutResult.size.height) / 2f
         )
-        drawLine(
-            color = Color.White.copy(alpha = 0.92f),
-            start = Offset(
-                lensCenter.x + lensRadius * 0.72f,
-                lensCenter.y + lensRadius * 0.72f
-            ),
-            end = Offset(
-                lensCenter.x + lensRadius * 1.48f,
-                lensCenter.y + lensRadius * 1.48f
-            ),
-            strokeWidth = strokeWidth * 1.05f,
-            cap = StrokeCap.Round
+        drawText(
+            textLayoutResult = docLayoutResult,
+            color = Color(0xFF0F172A).copy(alpha = 0.18f),
+            topLeft = Offset(textTopLeft.x, textTopLeft.y + h * 0.01f)
+        )
+        drawText(
+            textLayoutResult = docLayoutResult,
+            topLeft = textTopLeft
         )
 
         // Subtle outer border so white icon stands out cleanly on light cards too

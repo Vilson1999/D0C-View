@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/res/drawable/ic_launcher_art.jpg" alt="D0C View app icon" width="160">
+  <img src="app/src/main/res/drawable/ic_launcher_art.webp" alt="D0C View app icon" width="160">
 </p>
 
 <h1 align="center">D0C View</h1>
@@ -31,37 +31,37 @@
 | Category | Supported extensions |
 | --- | --- |
 | PDF | `.pdf` |
-| Word documents (DOC) | `.doc`, `.docx`, `.rtf` |
-| XML | `.xml` |
-| Presentations (PPT) | `.ppt`, `.pptx` |
-| Text and data (TEXT) | `.txt`, `.log`, `.md`, `.csv`, `.json`, `.ini`, `.cfg` |
+| Word documents (DOC) | `.doc`, `.docx`, `.docm`, `.dotx`, `.dot`, `.rtf` |
+| Spreadsheets (EXCEL) | `.xls`, `.xlsx`, `.xlsm`, `.xltx`, `.xlt`, `.xltm` |
+| Presentations (PPT) | `.ppt`, `.pptx`, `.pptm`, `.potx`, `.ppsx`, `.pps` |
+| Text and data (TEXT) | `.txt`, `.log`, `.md`, `.csv`, `.tsv`, `.json`, `.ini`, `.cfg`, `.conf`, `.yaml`, `.yml`, `.properties` |
 
 ### Finding and managing files
 
-- Scans device storage for supported files, including internal and external storage.
-- Can include hidden folders and files whose names begin with a dot.
-- Supports user-selected folders and importing individual files.
-- Browse documents by file category; search, sort, select, share, print, rename, and delete files.
-- Open supported documents shared or opened from other apps.
+- Scans device storage for supported offline documents across internal and external storage.
+- Optionally includes hidden dot-folders and files, with badge indicators.
+- Supports user-selected folders via SAF and importing individual files.
+- Browse by category; search, sort, multi-select, share, print, rename, and delete files.
+- Opens supported documents directly from external file managers and other apps.
 
-### Reading
+### Reading & format-specific settings
 
-- Read PDFs, Word documents, PowerPoint presentations, XML, and plain-text files in the app.
-- Switch between single-page and continuous reading modes.
-- PDF pages support zooming; reader controls can automatically hide while reading.
-- Adjust reader text size and configure XML syntax highlighting and line numbers.
-- Converted document previews are cached locally for smoother subsequent viewing.
+- View PDFs, legacy & OOXML Word documents (`.doc`/`.docx`/`.rtf`), Excel workbooks (`.xls`/`.xlsx`), PowerPoint decks (`.ppt`/`.pptx`), and plain-text/data files completely offline.
+- Switch Office and Text documents between **PDF View** and **Original Format**, plus **Single Page** and **Continuous** scrolling modes.
+- Dedicated Settings folders for each document format:
+  - **PDF**: Render quality (`Eco`, `Standard`, `Ultra HD`), remember last page, double-tap zoom, dark-mode color inversion, and keep screen on.
+  - **DOC / DOCX**: Render format, original zoom scale, font size, line spacing, text justification, and dark-mode dark paper.
+  - **XLS / XLSX**: Render format, original zoom scale, gridlines, font size, cell wrapping, header row highlight, and alternate row shading.
+  - **PPT / PPTX**: Render format, original zoom scale, speaker notes, slide numbers, font size, and keep screen on.
+  - **TEXT**: Render format, original zoom scale, word wrap, monospace font, line numbers, font size, tab width, line spacing, and lines per page.
+- Automatic local lossless/compressed preview caching and page state persistence.
 
-### Personalization and storage
+### Personalization, lifecycle, and privacy
 
-- System, light, and dark themes.
-- Choose which document categories appear on the home screen.
-- Configure hidden-folder scanning, linked folders, and default page-view mode.
-- Manage temporary rendering cache, including automatic cleanup.
-
-### Privacy
-
-D0C View is designed to work offline. The Android manifest removes internet and network-state permissions. Storage access is requested so the app can scan folders you authorize; grant only the access your device and Android version require.
+- Material 3 with Android 12+ Dynamic Color, System/Light/Dark themes, Material UI/Icons toggles, rounded square top-bar pills, colorful headers, and motion settings.
+- Strictly offline: internet and network-state permissions are removed in the manifest, with zero telemetry or background trackers.
+- Minimal on-demand background handling that stops automatically when idle and closes cleanly when removed from Recents.
+- Compressed release APKs built separately for **ARMv8 (arm64-v8a)**, **ARMv7 (armeabi-v7a)**, and **Universal**.
 
 ## Platform and technology
 

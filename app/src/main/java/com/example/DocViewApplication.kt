@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import com.example.service.BackgroundLifecyclePolicy
 import com.example.service.LiteBackgroundService
 import java.lang.ref.WeakReference
@@ -53,6 +54,10 @@ class DocViewApplication : Application(), Application.ActivityLifecycleCallbacks
         performBackgroundIdleStop()
     }
 
+    private val processExitRunnable = Runnable {
+        Process.killProcess(Process.myPid())
+    }
+
     override fun onCreate() {
         super.onCreate()
         LiteBackgroundService.onTaskRemovedCallback = {
@@ -71,6 +76,7 @@ class DocViewApplication : Application(), Application.ActivityLifecycleCallbacks
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+        mainHandler.removeCallbacks(processExitRunnable)
         synchronized(liveActivities) {
             liveActivities.removeAll { it.get() == null || it.get() === activity }
             liveActivities.add(WeakReference(activity))
@@ -174,6 +180,8 @@ class DocViewApplication : Application(), Application.ActivityLifecycleCallbacks
                 runCatching { activity.finishAndRemoveTask() }
             }
         }
+        mainHandler.removeCallbacks(processExitRunnable)
+        mainHandler.postDelayed(processExitRunnable, 150L)
     }
 
     private fun scheduleBackgroundClose() {

@@ -103,7 +103,13 @@ android {
         "**/*.kotlin_builtins",
         "**/*.version",
         "kotlin-tooling-metadata.json",
-        "DebugProbesKt.bin"
+        "DebugProbesKt.bin",
+        "/META-INF/*.kotlin_module",
+        "**/*.kotlin_metadata",
+        "/META-INF/INDEX.LIST",
+        "/META-INF/DEPENDENCIES",
+        "/META-INF/*.txt",
+        "/META-INF/version-control-info.textproto"
       )
     }
   }

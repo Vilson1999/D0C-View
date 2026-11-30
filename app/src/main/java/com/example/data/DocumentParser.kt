@@ -23,15 +23,14 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 
 sealed interface ParsedDocument {
     data class Pdf(
         val session: PdfDocumentSession,
-        val summary: OfficeContentSummary? = null
+        val summary: OfficeContentSummary? = null,
+        val initialPage: Int = 0
     ) : ParsedDocument
 
     data class Word(
@@ -224,6 +223,12 @@ class DocumentParser(private val context: Context) {
 
     private val cacheManager = DocumentCacheManager(context.applicationContext)
 
+    fun loadLastPage(doc: DocumentItem): Int = cacheManager.loadLastPage(doc)
+
+    fun saveLastPage(doc: DocumentItem, pageIndex: Int) {
+        cacheManager.saveLastPage(doc, pageIndex)
+    }
+
     private fun isSourceAccessible(doc: DocumentItem): Boolean {
         return !doc.isFilePath || File(doc.path).let { it.exists() && it.canRead() }
     }
@@ -293,7 +298,7 @@ class DocumentParser(private val context: Context) {
 
         return runCatching {
             when (doc.type) {
-                DocType.PDF -> parsePdf(doc, documentOrientation)
+                DocType.PDF -> parsePdf(doc, documentOrientation, rememberLastPage = settings.pdfRememberLastPage)
                 DocType.DOC -> parseWordDocument(doc, settings, renderFormat, documentOrientation)
                 DocType.PPT -> parseSlidesDocument(doc, settings, renderFormat, documentOrientation)
                 DocType.EXCEL -> parseExcelDocument(doc, settings, renderFormat, documentOrientation)
@@ -326,16 +331,19 @@ class DocumentParser(private val context: Context) {
 
     private fun parsePdf(
         doc: DocumentItem,
-        documentOrientation: DocumentViewOrientation
+        documentOrientation: DocumentViewOrientation,
+        rememberLastPage: Boolean = false
     ): ParsedDocument {
         val sessionKey = DocumentCacheManager.docKey(doc)
+        val savedPage = if (rememberLastPage) cacheManager.loadLastPage(doc) else 0
         val pfd = runCatching { openParcelFileDescriptor(doc) }.getOrNull()
         if (pfd != null) {
             val directResult = openPdfFromPfd(
                 pfd = pfd,
                 sessionKey = sessionKey,
                 summary = null,
-                documentOrientation = documentOrientation
+                documentOrientation = documentOrientation,
+                initialPage = savedPage
             )
             if (directResult !is ParsedDocument.Error || doc.isFilePath) {
                 return directResult
@@ -365,7 +373,8 @@ class DocumentParser(private val context: Context) {
             pfd = copyPfd,
             sessionKey = sessionKey,
             summary = null,
-            documentOrientation = documentOrientation
+            documentOrientation = documentOrientation,
+            initialPage = savedPage
         )
     }
 
@@ -386,7 +395,8 @@ class DocumentParser(private val context: Context) {
         pfd: ParcelFileDescriptor,
         sessionKey: String,
         summary: OfficeContentSummary?,
-        documentOrientation: DocumentViewOrientation
+        documentOrientation: DocumentViewOrientation,
+        initialPage: Int = 0
     ): ParsedDocument {
         return runCatching {
             val renderer = PdfRenderer(pfd)
@@ -419,12 +429,17 @@ class DocumentParser(private val context: Context) {
                         isFirstPageNaturallyLandscape = firstPageInfo.first,
                         firstPageAspectRatio = firstPageInfo.second
                     ),
-                    summary = summary?.copy(unitCount = renderer.pageCount)
+                    summary = summary?.copy(unitCount = renderer.pageCount),
+                    initialPage = initialPage.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
                 )
             }
         }.getOrElse { err ->
             runCatching { pfd.close() }
-            ParsedDocument.Error("Could not render PDF: ${err.localizedMessage ?: "Invalid PDF"}")
+            if (err is SecurityException) {
+                ParsedDocument.Error("This PDF is password-protected or encrypted and cannot be unlocked offline.")
+            } else {
+                ParsedDocument.Error("Could not render PDF: ${err.localizedMessage ?: "Invalid PDF"}")
+            }
         }
     }
 
@@ -463,8 +478,10 @@ class DocumentParser(private val context: Context) {
     ): ParsedDocument {
         val orientSuffix = orientationSuffix(documentOrientation)
         val fontSizeKey = settings.docxFontSizeSp.toInt().coerceIn(11, 24)
-        val variantTag = "doc_v5_fs$fontSizeKey$orientSuffix"
-        val origVariantTag = "${variantTag}_orig_a4"
+        val lineSpacingKey = (settings.docxLineSpacing * 100f).toInt().coerceIn(110, 200)
+        val justifyKey = if (settings.docxJustifyText) 1 else 0
+        val variantTag = "doc_v6_fs${fontSizeKey}_ls${lineSpacingKey}_jt${justifyKey}$orientSuffix"
+        val origVariantTag = "doc_v5_fs${fontSizeKey}${orientSuffix}_orig_a4"
         val cachedPdf = cacheManager.getConvertedPdfFile(doc, variantTag)
         val sessionKey = "${DocumentCacheManager.docKey(doc)}_$variantTag"
         val sumVariant = "doc_v3$orientSuffix"
@@ -486,9 +503,10 @@ class DocumentParser(private val context: Context) {
             WordDocumentData(listOf(WordBlock("(Empty document)")))
         } else {
             val parsed = when {
-                isZipArchive(bytes) || doc.extension == "docx" -> OoxmlDocumentParser.parseDocxWithLayout(bytes)
+                isZipArchive(bytes) || doc.extension in setOf("docx", "docm", "dotx") ->
+                    OoxmlDocumentParser.parseDocxWithLayout(bytes)
                 doc.extension == "rtf" || isRtfHeader(bytes) -> parseRtfWithLayout(bytes)
-                else -> WordDocumentData(parseLegacyDocBytes(bytes), OfficeLayoutResolver.DEFAULT_WORD_A4)
+                else -> LegacyOfficeBinaryParser.parseLegacyDocWithLayout(bytes, doc.name)
             }
             if (parsed.blocks.isEmpty()) {
                 parsed.copy(blocks = listOf(WordBlock("No readable content found in ${doc.name}.")))
@@ -524,7 +542,9 @@ class DocumentParser(private val context: Context) {
             blocks = docData.blocks,
             baseFontSizeSp = settings.docxFontSizeSp,
             outputFile = cachedPdf,
-            layout = effectiveLayout
+            layout = effectiveLayout,
+            defaultLineSpacing = settings.docxLineSpacing,
+            justifyBodyText = settings.docxJustifyText
         )
         return if (ok) {
             openConvertedPdf(cachedPdf, sessionKey, summary)
@@ -667,19 +687,6 @@ class DocumentParser(private val context: Context) {
         return WordDocumentData(blocks = blocks, layout = layout)
     }
 
-    private fun parseLegacyDocBytes(bytes: ByteArray): List<WordBlock> {
-        val blocks = mutableListOf<WordBlock>()
-        val extracted = extractReadableRunsFromBinary(bytes)
-        extracted.lines()
-            .map { it.trim() }
-            .filter { it.length >= 2 && it.any { ch -> ch.isLetterOrDigit() } }
-            .distinct()
-            .forEachIndexed { idx, line ->
-                blocks.add(WordBlock(text = line, isHeading = idx == 0 && line.length < 80))
-            }
-        return blocks
-    }
-
     private fun parseSlidesDocument(
         doc: DocumentItem,
         settings: AppSettings,
@@ -688,8 +695,10 @@ class DocumentParser(private val context: Context) {
     ): ParsedDocument {
         val orientSuffix = orientationSuffix(documentOrientation)
         val notesFlag = if (settings.showPptSpeakerNotes) 1 else 0
-        val variantTag = "ppt_v4_n$notesFlag$orientSuffix"
-        val origVariantTag = "${variantTag}_orig_a4"
+        val pptFontKey = settings.pptFontSizeSp.toInt().coerceIn(12, 22)
+        val slideNumFlag = if (settings.pptShowSlideNumbers) 1 else 0
+        val variantTag = "ppt_v5_n${notesFlag}_fs${pptFontKey}_sn${slideNumFlag}$orientSuffix"
+        val origVariantTag = "ppt_v4_n$notesFlag${orientSuffix}_orig_a4"
         val cachedPdf = cacheManager.getConvertedPdfFile(doc, variantTag)
         val sessionKey = "${DocumentCacheManager.docKey(doc)}_$variantTag"
         val sumVariant = "ppt_v3_n$notesFlag$orientSuffix"
@@ -713,13 +722,10 @@ class DocumentParser(private val context: Context) {
                 layout = OfficeLayoutResolver.DEFAULT_SLIDE_16_9
             )
         } else {
-            val parsed = if (isZipArchive(bytes) || doc.extension in setOf("pptx", "pptm", "potx")) {
+            val parsed = if (isZipArchive(bytes) || doc.extension in setOf("pptx", "pptm", "potx", "ppsx")) {
                 OoxmlPresentationParser.parsePptxBytes(bytes)
             } else {
-                PresentationDeck(
-                    slides = parseLegacyPptBytes(bytes),
-                    layout = OfficeLayoutResolver.DEFAULT_SLIDE_16_9
-                )
+                LegacyOfficeBinaryParser.parseLegacyPpt(bytes)
             }
             if (parsed.slides.isEmpty()) {
                 parsed.copy(
@@ -760,7 +766,9 @@ class DocumentParser(private val context: Context) {
         val ok = OfficeAndXmlToPdfConverter.convertSlidesToPdf(
             slides = effectiveSlides,
             outputFile = cachedPdf,
-            layout = effectiveLayout
+            layout = effectiveLayout,
+            baseFontSizeSp = settings.pptFontSizeSp,
+            showSlideNumbers = settings.pptShowSlideNumbers
         )
         return if (ok) {
             openConvertedPdf(cachedPdf, sessionKey, summary)
@@ -810,93 +818,6 @@ class DocumentParser(private val context: Context) {
         )
     }
 
-    private fun parseLegacyPptBytes(bytes: ByteArray): List<SlidePage> {
-        val chunks = mutableListOf<String>()
-        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        var pos = 0
-        while (pos + 8 <= bytes.size) {
-            val recType = buffer.getShort(pos + 2).toInt() and 0xFFFF
-            val recLen = buffer.getInt(pos + 4)
-            if ((recType == 0x0FA0 || recType == 0x0FA8) && recLen in 2..131072 && pos + 8 + recLen <= bytes.size) {
-                val slice = bytes.copyOfRange(pos + 8, pos + 8 + recLen)
-                val decoded = if (recType == 0x0FA0) {
-                    String(slice, Charsets.UTF_16LE)
-                } else {
-                    String(slice, Charsets.ISO_8859_1)
-                }.replace('\r', '\n').trim()
-                if (decoded.any { it.isLetterOrDigit() }) {
-                    chunks.add(decoded)
-                }
-                pos += 8 + recLen
-            } else {
-                pos += 1
-            }
-        }
-
-        if (chunks.isEmpty()) {
-            val fallback = extractReadableRunsFromBinary(bytes)
-                .lines()
-                .map { it.trim() }
-                .filter { it.length >= 3 }
-            if (fallback.isEmpty()) return emptyList()
-            return fallback.chunked(8).mapIndexed { index, lines ->
-                SlidePage(
-                    slideNumber = index + 1,
-                    title = lines.firstOrNull() ?: "Slide ${index + 1}",
-                    bodyLines = lines.drop(1)
-                )
-            }
-        }
-
-        return chunks.chunked(4).mapIndexed { index, group ->
-            val lines = group.flatMap { it.lines() }.map { it.trim() }.filter { it.isNotEmpty() }
-            SlidePage(
-                slideNumber = index + 1,
-                title = lines.firstOrNull() ?: "Slide ${index + 1}",
-                bodyLines = lines.drop(1)
-            )
-        }
-    }
-
-    private fun extractReadableRunsFromBinary(bytes: ByteArray): String {
-        val sb = StringBuilder()
-        var i = 0
-        val current = StringBuilder()
-        while (i + 1 < bytes.size) {
-            val lo = bytes[i].toInt() and 0xFF
-            val hi = bytes[i + 1].toInt() and 0xFF
-            val ch = ((hi shl 8) or lo).toChar()
-            if (hi == 0 && (lo in 32..126 || lo == 10 || lo == 13 || lo == 9)) {
-                current.append(if (lo == 13) '\n' else ch)
-                i += 2
-            } else {
-                if (current.length >= 6) {
-                    sb.append(current.toString().trim()).append('\n')
-                }
-                current.clear()
-                i += 2
-            }
-        }
-        if (current.length >= 6) sb.append(current.toString().trim()).append('\n')
-
-        if (sb.length < 32) {
-            val ascii = StringBuilder()
-            for (b in bytes) {
-                val c = b.toInt() and 0xFF
-                if (c in 32..126 || c == 10 || c == 9) {
-                    ascii.append(c.toChar())
-                } else {
-                    if (ascii.length >= 8) {
-                        sb.append(ascii.toString().trim()).append('\n')
-                    }
-                    ascii.clear()
-                }
-            }
-            if (ascii.length >= 8) sb.append(ascii.toString().trim()).append('\n')
-        }
-        return sb.toString()
-    }
-
     private fun parseExcelDocument(
         doc: DocumentItem,
         settings: AppSettings,
@@ -906,8 +827,11 @@ class DocumentParser(private val context: Context) {
         val orientSuffix = orientationSuffix(documentOrientation)
         val fontSizeKey = settings.xlsxFontSizeSp.toInt().coerceIn(11, 22)
         val gridFlag = if (settings.showExcelGridlines) 1 else 0
-        val variantTag = "xlsx_v4_fs${fontSizeKey}_gl${gridFlag}$orientSuffix"
-        val origVariantTag = "${variantTag}_orig_a4"
+        val wrapFlag = if (settings.xlsxWrapCellText) 1 else 0
+        val hdrFlag = if (settings.xlsxHighlightHeaderRow) 1 else 0
+        val zebraFlag = if (settings.xlsxAlternateRowShading) 1 else 0
+        val variantTag = "xlsx_v5_fs${fontSizeKey}_gl${gridFlag}_wr${wrapFlag}_hh${hdrFlag}_az${zebraFlag}$orientSuffix"
+        val origVariantTag = "xlsx_v4_fs${fontSizeKey}_gl${gridFlag}${orientSuffix}_orig_a4"
         val cachedPdf = cacheManager.getConvertedPdfFile(doc, variantTag)
         val sessionKey = "${DocumentCacheManager.docKey(doc)}_$variantTag"
         val sumVariant = "xlsx_v3$orientSuffix"
@@ -927,10 +851,10 @@ class DocumentParser(private val context: Context) {
 
         val workbook = if (bytes.isEmpty()) {
             ExcelWorkbook(listOf(ExcelSheet(name = "Sheet1")))
-        } else if (isZipArchive(bytes) || doc.extension in setOf("xlsx", "xlsm", "xltx")) {
+        } else if (isZipArchive(bytes) || doc.extension in setOf("xlsx", "xlsm", "xltx", "xltm")) {
             OoxmlWorkbookParser.parseXlsxBytes(bytes)
         } else {
-            parseLegacyXlsBytes(bytes, doc.name)
+            LegacyOfficeBinaryParser.parseLegacyXls(bytes, doc.name)
         }
 
         val normalizedWorkbook = if (workbook.sheets.isEmpty()) {
@@ -1003,7 +927,10 @@ class DocumentParser(private val context: Context) {
             workbook = effectiveWorkbook,
             showGridlines = settings.showExcelGridlines,
             baseFontSizeSp = settings.xlsxFontSizeSp,
-            outputFile = cachedPdf
+            outputFile = cachedPdf,
+            wrapCellText = settings.xlsxWrapCellText,
+            highlightHeaderRow = settings.xlsxHighlightHeaderRow,
+            alternateRowShading = settings.xlsxAlternateRowShading
         )
         return if (ok) {
             openConvertedPdf(cachedPdf, sessionKey, summary)
@@ -1047,37 +974,6 @@ class DocumentParser(private val context: Context) {
         )
     }
 
-    private fun parseLegacyXlsBytes(bytes: ByteArray, fileName: String): ExcelWorkbook {
-        val extracted = extractReadableRunsFromBinary(bytes)
-        val lines = extracted.lines()
-            .map { it.trim() }
-            .filter { it.length >= 2 && it.any { ch -> ch.isLetterOrDigit() } }
-            .distinct()
-            .take(500)
-
-        val rows = if (lines.isEmpty()) {
-            listOf(
-                ExcelRow(
-                    rowNumber = 1,
-                    cells = listOf(ExcelCell(colIndex = 0, text = "No readable legacy .xls content found in $fileName."))
-                )
-            )
-        } else {
-            lines.mapIndexed { idx, line ->
-                val cols = line.split('\t').filter { it.isNotBlank() }.ifEmpty { listOf(line) }
-                ExcelRow(
-                    rowNumber = idx + 1,
-                    cells = cols.take(12).mapIndexed { cIdx, cellText ->
-                        ExcelCell(colIndex = cIdx, text = cellText.trim(), isBold = idx == 0)
-                    },
-                    isHeaderLikely = idx == 0
-                )
-            }
-        }
-        val maxCols = rows.maxOfOrNull { it.cells.maxOfOrNull { c -> c.colIndex + 1 } ?: 1 } ?: 1
-        return ExcelWorkbook(listOf(ExcelSheet(name = "Sheet1", maxColumns = maxCols, rows = rows)))
-    }
-
     private fun parseTextDocument(
         doc: DocumentItem,
         settings: AppSettings,
@@ -1089,11 +985,14 @@ class DocumentParser(private val context: Context) {
         val lnFlag = if (settings.showLineNumbers) 1 else 0
         val wwFlag = if (settings.textWordWrap) 1 else 0
         val msFlag = if (settings.textMonospace) 1 else 0
-        val variantTag = "txt_v1_fs${fontSizeKey}_ln${lnFlag}_ww${wwFlag}_ms${msFlag}$orientSuffix"
+        val tabKey = settings.textTabSize.coerceIn(2, 8)
+        val lsKey = (settings.textLineSpacing * 100f).toInt().coerceIn(110, 200)
+        val linesPerPage = settings.textLinesPerPage.coerceIn(20, 80)
+        val variantTag = "txt_v2_fs${fontSizeKey}_ln${lnFlag}_ww${wwFlag}_ms${msFlag}_tb${tabKey}_ls${lsKey}_lp${linesPerPage}$orientSuffix"
         val cachedPdf = cacheManager.getConvertedPdfFile(doc, variantTag)
         val sessionKey = "${DocumentCacheManager.docKey(doc)}_$variantTag"
-        val sumVariant = "txt_v1$orientSuffix"
-        val textCacheKey = "text$orientSuffix"
+        val sumVariant = "txt_v2_lp${linesPerPage}$orientSuffix"
+        val textCacheKey = "text_lp${linesPerPage}$orientSuffix"
         val accessible = isSourceAccessible(doc)
 
         if (renderFormat == OfficeRenderFormat.PDF) {
@@ -1114,7 +1013,7 @@ class DocumentParser(private val context: Context) {
             val detectedLayout = OfficeLayoutResolver.detectTextLayout(text)
             val effectiveLayout = OfficeLayoutResolver.applyOrientation(detectedLayout, documentOrientation)
             val lines = text.lines()
-            val pages = if (lines.isEmpty()) listOf(listOf("")) else lines.chunked(42)
+            val pages = if (lines.isEmpty()) listOf(listOf("")) else lines.chunked(linesPerPage)
             val summary = OfficeContentSummary(
                 detectedPageSize = detectedLayout.detectedPaperName,
                 detectedMargin = detectedLayout.detectedMarginName,
@@ -1161,7 +1060,9 @@ class DocumentParser(private val context: Context) {
             wordWrap = settings.textWordWrap,
             useMonospace = settings.textMonospace,
             outputFile = cachedPdf,
-            layout = plainParsed.layout
+            layout = plainParsed.layout,
+            tabSize = tabKey,
+            lineSpacingMult = settings.textLineSpacing
         )
         return if (ok) {
             openConvertedPdf(cachedPdf, sessionKey, plainParsed.summary)
@@ -1192,12 +1093,27 @@ class DocumentParser(private val context: Context) {
                 total += read
             }
             val bytes = out.toByteArray()
-            val charset: Charset = when {
-                bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() -> Charsets.UTF_16LE
-                bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() -> Charsets.UTF_16BE
-                else -> Charsets.UTF_8
+            val decodedRaw = when {
+                bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                    String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+                bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                    String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+                bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                    String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+                else -> {
+                    val utf8 = String(bytes, Charsets.UTF_8)
+                    if (utf8.contains('\uFFFD')) {
+                        val win1252 = runCatching { Charset.forName("windows-1252") }.getOrDefault(Charsets.ISO_8859_1)
+                        String(bytes, win1252)
+                    } else {
+                        utf8
+                    }
+                }
             }
-            val decoded = String(bytes, charset).removePrefix("\uFEFF")
+            val decoded = decodedRaw
+                .removePrefix("\uFEFF")
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
             if (truncated) "$decoded\n\n… [Preview truncated at 4 MB for smooth scrolling]" else decoded
         }
     }
