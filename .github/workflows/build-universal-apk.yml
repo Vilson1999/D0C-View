@@ -95,12 +95,6 @@ jobs:
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "Using repository release keystore secrets."
-          elif [ -f "$DEBUG_B64_FILE" ]; then
-            cp "$DEBUG_KEYSTORE_FILE" "$KEYSTORE_FILE"
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "Using repository debug keystore fallback."
           else
             FALLBACK_PASS="docview-release-key"
             mkdir -p "$FALLBACK_CACHE_DIR"
@@ -160,6 +154,14 @@ jobs:
         run: |
           mkdir -p universal-apk
           cp app/build/outputs/apk/release/app-universal-release.apk "universal-apk/D0C View-Universal-${APP_VERSION}.apk"
+          for apk in universal-apk/*.apk; do
+            CERT_INFO=$(keytool -printcert -jarfile "$apk")
+            echo "$CERT_INFO"
+            if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+              echo "::error::Universal APK $apk is signed with Android Debug certificate!"
+              exit 1
+            fi
+          done
           ls -lh universal-apk/
 
       - name: Upload Universal APK as Workflow Artifact

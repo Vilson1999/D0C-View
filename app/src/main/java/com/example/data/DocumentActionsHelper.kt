@@ -34,10 +34,27 @@ object DocumentActionsHelper {
     fun getShareableUri(context: Context, doc: DocumentItem): Uri {
         return if (doc.isFilePath) {
             runCatching {
+                val source = File(doc.path)
+                val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
+                val now = System.currentTimeMillis()
+                sharedDir.listFiles()?.forEach { existing ->
+                    if (now - existing.lastModified() > 3_600_000L) {
+                        existing.delete()
+                    }
+                }
+                val safeName = source.name.ifBlank { "document" }
+                val stagedFile = File(sharedDir, safeName)
+                if (!stagedFile.exists() || stagedFile.length() != source.length() || stagedFile.lastModified() < source.lastModified()) {
+                    source.inputStream().use { input ->
+                        stagedFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
                 FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.fileprovider",
-                    File(doc.path)
+                    stagedFile
                 )
             }.getOrElse { doc.uri }
         } else {
