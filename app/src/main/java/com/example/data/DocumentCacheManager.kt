@@ -333,6 +333,7 @@ class DocumentCacheManager(private val context: Context) {
         const val PARSED_DOCS_DIR = "parsed_docs"
         const val CONVERTED_PDFS_DIR = "converted_pdfs"
         const val SUMMARIES_DIR = "doc_summaries"
+        const val EXTERNAL_DOCS_DIR = "external_docs"
         private const val DEFAULT_VARIANT = "default"
         private const val CACHE_SCHEMA_VERSION = 4
         private const val SUMMARY_SCHEMA_VERSION = 1
@@ -698,6 +699,7 @@ class DocumentCacheManager(private val context: Context) {
             val minValidTime = nowMs - maxAgeMs
 
             // 1. Delete stray root temp/unknown files while preserving index, recents, last-pages, and managed dirs
+            val externalDocsMaxAgeMs = 2L * 60L * 60L * 1000L
             cacheRoot.listFiles()?.forEach { child ->
                 when (child.name) {
                     INDEX_FILE_NAME,
@@ -707,6 +709,19 @@ class DocumentCacheManager(private val context: Context) {
                     PARSED_DOCS_DIR,
                     CONVERTED_PDFS_DIR,
                     SUMMARIES_DIR -> Unit
+                    EXTERNAL_DOCS_DIR -> {
+                        if (child.isDirectory) {
+                            child.listFiles()?.forEach { extFile ->
+                                if (extFile.name.endsWith(".tmp") ||
+                                    (extFile.lastModified() in 1 until (nowMs - externalDocsMaxAgeMs))
+                                ) {
+                                    runCatching { extFile.deleteRecursively() }
+                                }
+                            }
+                        } else {
+                            runCatching { child.deleteRecursively() }
+                        }
+                    }
                     else -> runCatching { child.deleteRecursively() }
                 }
             }

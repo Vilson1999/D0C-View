@@ -81,6 +81,17 @@ private const val ROUTE_EXTERNAL_LOADING = "external_loading"
 private const val ROUTE_VIEWER = "viewer/{docId}"
 private const val ROUTE_SETTINGS = "settings"
 
+internal fun encodeNavDocId(docId: String): String =
+    java.util.Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(docId.toByteArray(Charsets.UTF_8))
+
+internal fun decodeNavDocId(encodedDocId: String): String {
+    if (encodedDocId.isBlank()) return ""
+    return runCatching {
+        String(java.util.Base64.getUrlDecoder().decode(encodedDocId), Charsets.UTF_8)
+    }.getOrElse { Uri.decode(encodedDocId) }
+}
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
@@ -120,8 +131,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractIncomingViewUri(intent: Intent?): Uri? {
-        if (intent?.action != Intent.ACTION_VIEW) return null
-        return intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            Intent.ACTION_SEND -> {
+                val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+                }
+                streamUri ?: intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -214,7 +239,7 @@ private fun DocVaultApp(
         showAppOpenLoading = false
         closeAppOnViewerBack = request.closeAppOnBack
         viewModel.recordDocumentOpened(doc)
-        val encodedId = Uri.encode(doc.id)
+        val encodedId = encodeNavDocId(doc.id)
         viewModel.consumeExternalDocNavigation(doc)
         navController.navigate("viewer/$encodedId") {
             if (request.closeAppOnBack) {
@@ -390,7 +415,7 @@ private fun DocVaultApp(
                         onOpenDocument = { doc ->
                             closeAppOnViewerBack = false
                             viewModel.recordDocumentOpened(doc)
-                            val encodedId = Uri.encode(doc.id)
+                            val encodedId = encodeNavDocId(doc.id)
                             navController.navigate("viewer/$encodedId") {
                                 launchSingleTop = true
                             }
@@ -414,7 +439,7 @@ private fun DocVaultApp(
                     arguments = listOf(navArgument("docId") { type = NavType.StringType })
                 ) { backStackEntry ->
                     val encodedId = backStackEntry.arguments?.getString("docId").orEmpty()
-                    val docId = Uri.decode(encodedId)
+                    val docId = decodeNavDocId(encodedId)
                     val document = viewModel.findDocumentById(docId)
 
                     if (document == null) {
@@ -470,10 +495,8 @@ private fun DocVaultApp(
                         onSetUsePillTopBar = viewModel::setUsePillTopBar,
                         onSetUseColorfulTopBar = viewModel::setUseColorfulTopBar,
                         onSetAnimationsEnabled = viewModel::setAnimationsEnabled,
-                        onSetThemeMode = viewModel::setThemeMode,
                         onSetDocTypeVisible = viewModel::setDocTypeVisible,
                         onSetScanDotFolders = viewModel::setScanDotFolders,
-                        onSetAutoHideReaderUi = viewModel::setAutoHideReaderUi,
                         onSetAutoCleanRenderCache = viewModel::setAutoCleanRenderCache,
                         onSetPdfPageViewMode = viewModel::setPdfPageViewMode,
                         onSetPdfViewOrientation = viewModel::setPdfViewOrientation,

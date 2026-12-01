@@ -38,11 +38,16 @@ enum class DocType(
         extensions = setOf("doc", "docx", "docm", "dotx", "dot", "rtf"),
         mimeTypes = setOf(
             "application/msword",
+            "application/x-msword",
+            "application/vnd.ms-word",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.ms-word.document.macroenabled.12",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
             "application/rtf",
-            "text/rtf"
+            "application/x-rtf",
+            "text/rtf",
+            "application/wps-office.doc",
+            "application/wps-office.docx"
         ),
         pillColor = DocPillColor,
         tintLight = DocPillTintLight,
@@ -54,9 +59,16 @@ enum class DocType(
         mimeTypes = setOf(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-excel",
+            "application/ms-excel",
+            "application/msexcel",
+            "application/x-msexcel",
+            "application/x-excel",
             "application/vnd.ms-excel.sheet.macroenabled.12",
+            "application/vnd.ms-excel.sheet.binary.macroenabled.12",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
-            "application/vnd.ms-excel.template.macroenabled.12"
+            "application/vnd.ms-excel.template.macroenabled.12",
+            "application/wps-office.xls",
+            "application/wps-office.xlsx"
         ),
         pillColor = ExcelPillColor,
         tintLight = ExcelPillTintLight,
@@ -67,10 +79,16 @@ enum class DocType(
         extensions = setOf("ppt", "pptx", "pptm", "potx", "ppsx", "pps"),
         mimeTypes = setOf(
             "application/vnd.ms-powerpoint",
+            "application/ms-powerpoint",
+            "application/mspowerpoint",
+            "application/x-mspowerpoint",
+            "application/powerpoint",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             "application/vnd.ms-powerpoint.presentation.macroenabled.12",
             "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
-            "application/vnd.openxmlformats-officedocument.presentationml.template"
+            "application/vnd.openxmlformats-officedocument.presentationml.template",
+            "application/wps-office.ppt",
+            "application/wps-office.pptx"
         ),
         pillColor = PptPillColor,
         tintLight = PptPillTintLight,
@@ -82,9 +100,13 @@ enum class DocType(
         mimeTypes = setOf(
             "text/plain",
             "text/csv",
+            "application/csv",
             "text/tab-separated-values",
             "text/comma-separated-values",
             "text/markdown",
+            "text/x-markdown",
+            "text/x-log",
+            "text/x-ini",
             "text/yaml",
             "application/x-yaml",
             "application/json"
@@ -110,6 +132,7 @@ enum class DocType(
             if (mime.isNullOrBlank()) return null
             val lower = mime.substringBefore(';').trim().lowercase()
             return entries.firstOrNull { lower in it.mimeTypes }
+                ?: if (lower.startsWith("text/") && lower != "text/html") TEXT else null
         }
     }
 }

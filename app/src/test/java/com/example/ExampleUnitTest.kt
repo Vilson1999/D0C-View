@@ -3,6 +3,7 @@ package com.example
 import com.example.data.ChartSeries
 import com.example.data.DocAlignment
 import com.example.data.DocumentCacheManager
+import com.example.data.DocumentScanner
 import com.example.data.ExcelCell
 import com.example.data.ExcelRow
 import com.example.data.ExcelSheet
@@ -2142,5 +2143,82 @@ class ExampleUnitTest {
         val parsedHtmlXls = LegacyOfficeBinaryParser.parseLegacyXls(htmlXls.toByteArray(), "export.xls")
         assertEquals("Item", parsedHtmlXls.sheets[0].rows[0].cells[0].text)
         assertEquals("12", parsedHtmlXls.sheets[0].rows[1].cells[1].text)
+    }
+
+    @Test
+    fun externalDocumentOpening_roundTripsNavIdsAndDetectsFormatsFromBytes() {
+        // 1. Base64 URL-safe nav encoding never double-decodes %3A / %2F content URIs
+        val safUriId = "content://com.android.externalstorage.documents/document/primary%3ADownload%2Fmy%20file%20%231.docx"
+        val encoded = encodeNavDocId(safUriId)
+        assertFalse(encoded.contains('/'))
+        assertFalse(encoded.contains('+'))
+        assertFalse(encoded.contains('%'))
+        assertEquals(safUriId, decodeNavDocId(encoded))
+
+        // 2. Office & text/* MIME aliases
+        assertEquals(DocType.DOC, DocType.fromMimeType("application/x-msword"))
+        assertEquals(DocType.DOC, DocType.fromMimeType("application/wps-office.docx"))
+        assertEquals(DocType.EXCEL, DocType.fromMimeType("application/msexcel"))
+        assertEquals(DocType.EXCEL, DocType.fromMimeType("application/vnd.ms-excel.sheet.macroEnabled.12"))
+        assertEquals(DocType.PPT, DocType.fromMimeType("application/x-mspowerpoint"))
+        assertEquals(DocType.PPT, DocType.fromMimeType("application/wps-office.pptx"))
+        assertEquals(DocType.TEXT, DocType.fromMimeType("text/x-log"))
+        assertEquals(DocType.TEXT, DocType.fromMimeType("text/x-markdown"))
+
+        // 3. Magic-byte detection for extensionless / octet-stream external URIs
+        assertEquals(
+            DocType.PDF to "pdf",
+            DocumentScanner.detectDocTypeFromBytes("%PDF-1.7\n...".toByteArray(), "12345", "application/octet-stream")
+        )
+        assertEquals(
+            DocType.DOC to "rtf",
+            DocumentScanner.detectDocTypeFromBytes("{\\rtf1\\ansi Hello}".toByteArray(), "attachment", "text/plain")
+        )
+
+        fun zipWithEntry(entryName: String): ByteArray = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry(entryName))
+                zos.write("<root/>".toByteArray())
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+
+        assertEquals(
+            DocType.DOC to "docx",
+            DocumentScanner.detectDocTypeFromBytes(zipWithEntry("word/document.xml"), "file", "application/octet-stream")
+        )
+        assertEquals(
+            DocType.EXCEL to "xlsx",
+            DocumentScanner.detectDocTypeFromBytes(zipWithEntry("xl/workbook.xml"), "file", "application/octet-stream")
+        )
+        assertEquals(
+            DocType.PPT to "pptx",
+            DocumentScanner.detectDocTypeFromBytes(zipWithEntry("ppt/presentation.xml"), "file", "application/octet-stream")
+        )
+
+        val oleDoc = buildMinimalOle2(listOf("WordDocument" to ByteArray(64)))
+        val oleXls = buildMinimalOle2(listOf("Workbook" to ByteArray(64)))
+        val olePpt = buildMinimalOle2(listOf("PowerPoint Document" to ByteArray(64)))
+        assertEquals(
+            DocType.DOC to "doc",
+            DocumentScanner.detectDocTypeFromBytes(oleDoc, "document", "application/octet-stream")
+        )
+        assertEquals(
+            DocType.EXCEL to "xls",
+            DocumentScanner.detectDocTypeFromBytes(oleXls, "document", "application/octet-stream")
+        )
+        assertEquals(
+            DocType.PPT to "ppt",
+            DocumentScanner.detectDocTypeFromBytes(olePpt, "document", "application/octet-stream")
+        )
+
+        assertEquals(
+            DocType.TEXT to "txt",
+            DocumentScanner.detectDocTypeFromBytes("Meeting notes line 1\nLine 2".toByteArray(), "notes", "application/octet-stream")
+        )
+        assertNull(
+            DocumentScanner.detectDocTypeFromBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x00), "blob.bin", "application/octet-stream")
+        )
     }
 }

@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 /**
  * Pure Kotlin Compose vector/Canvas app icon for D0C View:
  * Clean white backdrop with frosted glassmorphic grey folder pocket,
- * stacked category sheets, and centered DOC lettering.
+ * stacked category sheets, and centered SON lettering.
  */
 @Composable
 fun DocViewerAppIcon(
@@ -186,9 +186,9 @@ fun DocViewerAppIcon(
             style = Stroke(width = w * 0.014f)
         )
 
-        // Crisp bold "DOC" text centered on the grey pocket
+        // Crisp bold "SON" text centered on the grey pocket
         val docLayoutResult = textMeasurer.measure(
-            text = "DOC",
+            text = "SON",
             style = TextStyle(
                 color = Color.White.copy(alpha = 0.95f),
                 fontSize = (w * 0.175f).toSp(),

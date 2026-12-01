@@ -88,7 +88,6 @@ import com.example.model.DocumentViewOrientation
 import com.example.model.OfficeRenderFormat
 import com.example.model.PageViewMode
 import com.example.model.PdfRenderQuality
-import com.example.model.ThemeMode
 import com.example.model.formatFileSize
 import com.example.ui.components.AppIcons
 import com.example.ui.components.DocViewerAppIcon
@@ -122,7 +121,7 @@ private enum class SettingsFolderId(
     PPT("PPT / PPTX", "folder_ppt", PptPillColor, 7),
     TEXT("TEXT", "folder_text", TextPillColor, 10),
     DOC_VISIBILITY("Home Screen Documents", "folder_doc_visibility", PdfPillColor, DocType.entries.size),
-    APPEARANCE("Appearance & Reader UI", "folder_appearance", DocPillColor, 7),
+    APPEARANCE("Appearance & Reader UI", "folder_appearance", DocPillColor, 5),
     STORAGE("Storage & Scanning", "folder_storage", PptPillColor, 5),
     CACHE("Cache & Optimization", "folder_compression", TextPillColor, 2)
 }
@@ -143,10 +142,8 @@ fun SettingsScreen(
     onSetUsePillTopBar: (Boolean) -> Unit,
     onSetUseColorfulTopBar: (Boolean) -> Unit,
     onSetAnimationsEnabled: (Boolean) -> Unit,
-    onSetThemeMode: (ThemeMode) -> Unit,
     onSetDocTypeVisible: (DocType, Boolean) -> Unit,
     onSetScanDotFolders: (Boolean) -> Unit,
-    onSetAutoHideReaderUi: (Boolean) -> Unit,
     onSetAutoCleanRenderCache: (Boolean) -> Unit,
     // PDF folder
     onSetPdfPageViewMode: (PageViewMode) -> Unit,
@@ -567,10 +564,8 @@ fun SettingsScreen(
                     onSetUsePillTopBar = onSetUsePillTopBar,
                     onSetUseColorfulTopBar = onSetUseColorfulTopBar,
                     onSetAnimationsEnabled = onSetAnimationsEnabled,
-                    onSetThemeMode = onSetThemeMode,
                     onSetDocTypeVisible = onSetDocTypeVisible,
                     onSetScanDotFolders = onSetScanDotFolders,
-                    onSetAutoHideReaderUi = onSetAutoHideReaderUi,
                     onSetAutoCleanRenderCache = onSetAutoCleanRenderCache,
                     onSetPdfPageViewMode = onSetPdfPageViewMode,
                     onSetPdfViewOrientation = onSetPdfViewOrientation,
@@ -658,7 +653,7 @@ private fun SettingsFoldersOverview(
         storageStatus
     }
     val appearanceSummary = buildString {
-        append(settings.themeMode.label.removeSuffix(" Mode"))
+        append(if (settings.useMaterialUi) "Material UI" else "Classic UI")
         append(if (settings.usePillTopBar) " • Pill Topbar" else " • Flat Topbar")
         if (settings.useColorfulTopBar) append(" • Colourfull")
         append(if (settings.animationsEnabled) " • Animation" else " • Static")
@@ -921,10 +916,8 @@ private fun SettingsFolderDetailScreen(
     onSetUsePillTopBar: (Boolean) -> Unit,
     onSetUseColorfulTopBar: (Boolean) -> Unit,
     onSetAnimationsEnabled: (Boolean) -> Unit,
-    onSetThemeMode: (ThemeMode) -> Unit,
     onSetDocTypeVisible: (DocType, Boolean) -> Unit,
     onSetScanDotFolders: (Boolean) -> Unit,
-    onSetAutoHideReaderUi: (Boolean) -> Unit,
     onSetAutoCleanRenderCache: (Boolean) -> Unit,
     onSetPdfPageViewMode: (PageViewMode) -> Unit,
     onSetPdfViewOrientation: (DocumentViewOrientation) -> Unit,
@@ -1435,23 +1428,6 @@ private fun SettingsFolderDetailScreen(
                                 checked = settings.animationsEnabled,
                                 onCheckedChange = onSetAnimationsEnabled,
                                 modifier = Modifier.testTag("toggle_animations")
-                            )
-                            HorizontalDivider()
-                            OptionChipsFlowRow(
-                                title = "Theme",
-                                options = ThemeMode.entries,
-                                selected = settings.themeMode,
-                                labelFor = { it.label.removeSuffix(" Mode") },
-                                onSelect = onSetThemeMode,
-                                tagPrefix = "theme_mode"
-                            )
-                            HorizontalDivider()
-                            SettingsSwitchRow(
-                                title = "Auto-hide reader UI",
-                                subtitle = "Hide top bar & page pill after 3s; tap screen to show or hide",
-                                checked = settings.autoHideReaderUi,
-                                onCheckedChange = onSetAutoHideReaderUi,
-                                modifier = Modifier.testTag("toggle_auto_hide_reader_ui")
                             )
                         }
 
