@@ -48,10 +48,10 @@ jobs:
 
       - name: Prepare Release Keystore & Version Code
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || vars.KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || vars.SIGNING_KEY || secrets.ANDROID_KEYSTORE_BASE64 || vars.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE || vars.KEYSTORE }}
-          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || vars.KEYSTORE_PASSWORD || secrets.SIGNING_STORE_PASSWORD || vars.SIGNING_STORE_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || vars.KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || vars.SIGNING_KEY || secrets.SIGNING_KEY_BASE64 || vars.SIGNING_KEY_BASE64 || secrets.SIGNING_KEYSTORE || vars.SIGNING_KEYSTORE || secrets.ANDROID_KEYSTORE_BASE64 || vars.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE || vars.KEYSTORE }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || vars.KEYSTORE_PASSWORD || secrets.KEY_STORE_PASSWORD || vars.KEY_STORE_PASSWORD || secrets.SIGNING_STORE_PASSWORD || vars.SIGNING_STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD || vars.SIGNING_KEY_PASSWORD }}
-          SECRET_KEY_ALIAS: ${{ vars.KEY_ALIAS || secrets.KEY_ALIAS || vars.KEYSTORE_ALIAS || secrets.KEYSTORE_ALIAS || vars.SIGNING_KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
+          SECRET_KEY_ALIAS: ${{ vars.KEY_ALIAS || secrets.KEY_ALIAS || vars.ALIAS || secrets.ALIAS || vars.KEYSTORE_ALIAS || secrets.KEYSTORE_ALIAS || vars.SIGNING_KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
           INPUT_TAG: ${{ inputs.beta_tag }}
           EVENT_REF: ${{ github.ref }}
           EVENT_REF_NAME: ${{ github.ref_name }}
