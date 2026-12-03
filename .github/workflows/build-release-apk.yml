@@ -49,74 +49,25 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Restore Persistent Fallback Keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.docview-keystore
-          key: docview-fallback-keystore-v1
-
       - name: Prepare Release Keystore & Version Code
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || vars.KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || vars.SIGNING_KEY || secrets.ANDROID_KEYSTORE_BASE64 || vars.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE || vars.KEYSTORE }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || vars.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || vars.KEYSTORE_PASSWORD || secrets.SIGNING_STORE_PASSWORD || vars.SIGNING_STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || vars.KEY_PASSWORD || secrets.SIGNING_KEY_PASSWORD || vars.SIGNING_KEY_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ vars.KEY_ALIAS || secrets.KEY_ALIAS || vars.KEYSTORE_ALIAS || secrets.KEYSTORE_ALIAS || vars.SIGNING_KEY_ALIAS || secrets.SIGNING_KEY_ALIAS }}
           INPUT_TAG: ${{ inputs.release_tag }}
           EVENT_REF: ${{ github.ref }}
           EVENT_REF_NAME: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          FALLBACK_CACHE_DIR="$HOME/.docview-keystore"
-          FALLBACK_CACHED_JKS="$FALLBACK_CACHE_DIR/my-upload-key.jks"
           DEBUG_KEYSTORE_FILE="${{ github.workspace }}/debug.keystore"
           DEBUG_B64_FILE="${{ github.workspace }}/debug.keystore.base64"
 
-          if [ ! -f "$DEBUG_KEYSTORE_FILE" ]; then
-            if [ -f "$DEBUG_B64_FILE" ]; then
-              base64 -d "$DEBUG_B64_FILE" > "$DEBUG_KEYSTORE_FILE"
-            else
-              keytool -genkeypair -v \
-                -keystore "$DEBUG_KEYSTORE_FILE" \
-                -storetype PKCS12 \
-                -alias androiddebugkey \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -storepass android \
-                -keypass android \
-                -dname "CN=Android Debug, O=Android, C=US"
-            fi
+          if [ ! -f "$DEBUG_KEYSTORE_FILE" ] && [ -f "$DEBUG_B64_FILE" ]; then
+            base64 -d "$DEBUG_B64_FILE" > "$DEBUG_KEYSTORE_FILE"
           fi
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "Using repository release keystore secrets."
-          else
-            FALLBACK_PASS="docview-release-key"
-            mkdir -p "$FALLBACK_CACHE_DIR"
-            if [ ! -f "$FALLBACK_CACHED_JKS" ]; then
-              keytool -genkeypair -v \
-                -keystore "$FALLBACK_CACHED_JKS" \
-                -storetype PKCS12 \
-                -alias upload \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -storepass "$FALLBACK_PASS" \
-                -keypass "$FALLBACK_PASS" \
-                -dname "CN=Vilson Sonkar, O=D0C View, C=IN"
-              echo "Generated persistent fallback PKCS12 release keystore."
-            else
-              echo "Reusing cached fallback PKCS12 release keystore for consistent updates."
-            fi
-            cp "$FALLBACK_CACHED_JKS" "$KEYSTORE_FILE"
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
-          fi
+          python3 .github/scripts/prepare_release_keystore.py
 
           CI_VERSION_CODE=$(( $(date -u +%s) / 60 ))
           echo "CI_VERSION_CODE=$CI_VERSION_CODE" >> "$GITHUB_ENV"
