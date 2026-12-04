@@ -44,10 +44,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset as ComposeOffset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -412,15 +416,19 @@ fun ZoomableReaderViewport(
     onSingleTap: () -> Unit,
     onUserInteraction: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: ((ComposeOffset) -> Unit)? = null,
     onVerticalOverflowPan: ((Float) -> Float)? = null,
     onHorizontalOverflowPan: ((Float) -> Float)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val currentOnSingleTap by rememberUpdatedState(onSingleTap)
     val currentOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentOnVerticalOverflowPan by rememberUpdatedState(onVerticalOverflowPan)
     val currentOnHorizontalOverflowPan by rememberUpdatedState(onHorizontalOverflowPan)
+    var viewportCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     LaunchedEffect(zoomState, zoomState.viewportWidthPx, zoomState.viewportHeightPx) {
         zoomState.reclampOffsetToViewport()
@@ -430,6 +438,9 @@ fun ZoomableReaderViewport(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
+            .onGloballyPositioned { coords ->
+                viewportCoords = coords
+            }
             .onSizeChanged { size ->
                 zoomState.updateViewportSize(size.width, size.height)
             }
@@ -611,6 +622,18 @@ fun ZoomableReaderViewport(
                         scope.launch {
                             zoomState.toggleDoubleTap(tapOffset)
                         }
+                    },
+                    onLongPress = { localOffset ->
+                        val callback = currentOnLongPress ?: return@detectTapGestures
+                        currentOnUserInteraction()
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val coords = viewportCoords
+                        val windowPos = if (coords != null && coords.isAttached) {
+                            coords.localToWindow(localOffset)
+                        } else {
+                            localOffset
+                        }
+                        callback(windowPos)
                     }
                 )
             }

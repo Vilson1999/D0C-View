@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.annotation.RequiresApi
 import com.example.DocViewApplication
 import com.example.model.AppSettings
 import com.example.model.DocType
@@ -103,7 +105,9 @@ class PdfDocumentSession(
     private val cacheManager: DocumentCacheManager,
     val viewOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
     val isFirstPageNaturallyLandscape: Boolean = false,
-    private val firstPageAspectRatio: Float = 0.707f
+    private val firstPageAspectRatio: Float = 0.707f,
+    private val pdfBytesProvider: () -> ByteArray? = { null },
+    private val preExtractedPages: List<String>? = null
 ) {
     private val effectiveCacheKey: String = if (viewOrientation == DocumentViewOrientation.AUTO) {
         docKey
@@ -114,6 +118,9 @@ class PdfDocumentSession(
     private val pageAspectRatios = ConcurrentHashMap<Int, Float>().apply {
         put(0, firstPageAspectRatio.coerceIn(0.35f, 3.0f))
     }
+    private val extractedPageTextCache = ConcurrentHashMap<Int, String>()
+    @Volatile
+    private var extractedAllPagesFallback: List<String>? = null
     @Volatile
     private var isClosed = false
     val pageCount: Int get() = if (isClosed) 0 else renderer.pageCount
@@ -205,6 +212,66 @@ class PdfDocumentSession(
                 renderPage(neighbor, safeWidth)
             }
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun extractPageTextApi35(page: PdfRenderer.Page): String =
+        page.textContents.joinToString("\n") { it.text.trim() }.trim()
+
+    suspend fun extractPageText(index: Int): String = withContext(Dispatchers.IO) {
+        if (isClosed || index < 0) return@withContext ""
+        extractedPageTextCache[index]?.let { return@withContext it }
+        preExtractedPages?.getOrNull(index)?.takeIf { it.isNotBlank() }?.let { pre ->
+            extractedPageTextCache[index] = pre
+            return@withContext pre
+        }
+
+        val nativeText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            mutex.withLock {
+                if (isClosed || index !in 0 until renderer.pageCount) {
+                    ""
+                } else {
+                    runCatching {
+                        renderer.openPage(index).use { page -> extractPageTextApi35(page) }
+                    }.getOrDefault("")
+                }
+            }
+        } else {
+            ""
+        }
+
+        val resolved = if (nativeText.isNotBlank()) {
+            nativeText
+        } else {
+            val allFallback = extractedAllPagesFallback ?: run {
+                val bytes = runCatching { pdfBytesProvider() }.getOrNull()
+                val parsed = if (bytes != null && bytes.isNotEmpty()) {
+                    PdfTextExtractor.extractAllPagesText(bytes)
+                } else {
+                    emptyList()
+                }
+                extractedAllPagesFallback = parsed
+                parsed
+            }
+            allFallback.getOrNull(index).orEmpty()
+        }
+
+        extractedPageTextCache[index] = resolved
+        resolved
+    }
+
+    suspend fun extractAllText(): String = withContext(Dispatchers.IO) {
+        if (isClosed) return@withContext ""
+        val total = pageCount
+        if (total <= 0) return@withContext ""
+        val parts = ArrayList<String>(total)
+        for (idx in 0 until total) {
+            val pageText = extractPageText(idx).trim()
+            if (pageText.isNotEmpty()) {
+                parts.add(pageText)
+            }
+        }
+        parts.joinToString("\n\n")
     }
 
     fun close() {
@@ -343,7 +410,8 @@ class DocumentParser(private val context: Context) {
                 sessionKey = sessionKey,
                 summary = null,
                 documentOrientation = documentOrientation,
-                initialPage = savedPage
+                initialPage = savedPage,
+                pdfBytesProvider = { runCatching { readBytesBounded(doc) }.getOrNull() }
             )
             if (directResult !is ParsedDocument.Error || doc.isFilePath) {
                 return directResult
@@ -374,21 +442,42 @@ class DocumentParser(private val context: Context) {
             sessionKey = sessionKey,
             summary = null,
             documentOrientation = documentOrientation,
-            initialPage = savedPage
+            initialPage = savedPage,
+            pdfBytesProvider = {
+                runCatching {
+                    if (localCopy.isFile && localCopy.length() <= 24L * 1024 * 1024) {
+                        localCopy.readBytes()
+                    } else null
+                }.getOrNull()
+            }
         )
     }
 
     private fun openConvertedPdf(
         pdfFile: File,
         sessionKey: String,
-        summary: OfficeContentSummary?
+        summary: OfficeContentSummary?,
+        preExtractedPages: List<String>? = null
     ): ParsedDocument {
         val pfd = runCatching {
             ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
         }.getOrElse { err ->
             return ParsedDocument.Error("Cannot open rendered PDF: ${err.localizedMessage ?: "I/O error"}")
         }
-        return openPdfFromPfd(pfd, sessionKey, summary, DocumentViewOrientation.AUTO)
+        return openPdfFromPfd(
+            pfd = pfd,
+            sessionKey = sessionKey,
+            summary = summary,
+            documentOrientation = DocumentViewOrientation.AUTO,
+            pdfBytesProvider = {
+                runCatching {
+                    if (pdfFile.isFile && pdfFile.length() <= 24L * 1024 * 1024) {
+                        pdfFile.readBytes()
+                    } else null
+                }.getOrNull()
+            },
+            preExtractedPages = preExtractedPages
+        )
     }
 
     private fun openPdfFromPfd(
@@ -396,7 +485,9 @@ class DocumentParser(private val context: Context) {
         sessionKey: String,
         summary: OfficeContentSummary?,
         documentOrientation: DocumentViewOrientation,
-        initialPage: Int = 0
+        initialPage: Int = 0,
+        pdfBytesProvider: () -> ByteArray? = { null },
+        preExtractedPages: List<String>? = null
     ): ParsedDocument {
         return runCatching {
             val renderer = PdfRenderer(pfd)
@@ -427,7 +518,9 @@ class DocumentParser(private val context: Context) {
                         cacheManager = cacheManager,
                         viewOrientation = documentOrientation,
                         isFirstPageNaturallyLandscape = firstPageInfo.first,
-                        firstPageAspectRatio = firstPageInfo.second
+                        firstPageAspectRatio = firstPageInfo.second,
+                        pdfBytesProvider = pdfBytesProvider,
+                        preExtractedPages = preExtractedPages
                     ),
                     summary = summary?.copy(unitCount = renderer.pageCount),
                     initialPage = initialPage.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))

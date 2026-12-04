@@ -18,9 +18,11 @@ import com.example.data.OfficeXmlFormatParser
 import com.example.data.OoxmlDocumentParser
 import com.example.data.OoxmlPresentationParser
 import com.example.data.OoxmlWorkbookParser
+import com.example.data.DocumentTextExtractor
 import com.example.data.ParsedDocument
 import com.example.data.PdfBitmapCachePolicy
 import com.example.data.PdfRenderQualityPolicy
+import com.example.data.PdfTextExtractor
 import com.example.data.SlidePage
 import com.example.data.WordBlock
 import com.example.data.WordImage
@@ -43,7 +45,10 @@ import com.example.ui.theme.SystemBarContrastPolicy
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.luminance
+import com.example.ui.components.DocumentHitTargetRegistry
 import com.example.viewmodel.DocumentQueryProcessor
 import com.example.viewmodel.HomeUiState
 import org.junit.Assert.assertEquals
@@ -58,6 +63,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Base64
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -2220,5 +2226,164 @@ class ExampleUnitTest {
         assertNull(
             DocumentScanner.detectDocTypeFromBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x00), "blob.bin", "application/octet-stream")
         )
+    }
+
+    @Test
+    fun pdfTextExtractor_extractsUncompressedFlateAndToUnicodePdfText() {
+        fun deflate(bytes: ByteArray): ByteArray {
+            val deflater = Deflater()
+            deflater.setInput(bytes)
+            deflater.finish()
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                out.write(buf, 0, n)
+            }
+            deflater.end()
+            return out.toByteArray()
+        }
+
+        val cmapText = """
+            /CIDInit /ProcSet findresource begin
+            begincmap
+            2 beginbfchar
+            <0001> <0048>
+            <0002> <0069>
+            endbfchar
+            1 beginbfrange
+            <0010> <0012> <0041>
+            endbfrange
+            endcmap
+        """.trimIndent()
+        val parsedCmap = PdfTextExtractor.parseToUnicodeCMap(cmapText)
+        assertEquals("H", parsedCmap[0x0001])
+        assertEquals("i", parsedCmap[0x0002])
+        assertEquals("A", parsedCmap[0x0010])
+        assertEquals("B", parsedCmap[0x0011])
+        assertEquals("C", parsedCmap[0x0012])
+
+        val directStream = PdfTextExtractor.extractTextFromContentStream(
+            streamText = """
+                BT
+                /F1 12 Tf
+                72 720 Td
+                [(Hello) -220 (World)] TJ
+                T*
+                (Line \(2\)) Tj
+                /F2 12 Tf
+                T*
+                <0001000200100012> Tj
+                ET
+            """.trimIndent(),
+            cmapsByFont = mapOf("F2" to parsedCmap)
+        )
+        assertEquals("Hello World\nLine (2)\nHiAC", directStream)
+
+        // Build a complete 2-page PDF: Page 1 uncompressed literal text, Page 2 FlateDecode + ToUnicode CMap
+        val page1Content = "BT /F1 12 Tf 72 720 Td (Page One Summary) Tj T* [(Copy) -200 (Ready)] TJ ET"
+            .toByteArray(Charsets.ISO_8859_1)
+        val page2Plain = "BT /F2 12 Tf 72 720 Td <00010002> Tj T* <001000110012> Tj ET"
+            .toByteArray(Charsets.ISO_8859_1)
+        val page2Compressed = deflate(page2Plain)
+        val cmapCompressed = deflate(cmapText.toByteArray(Charsets.ISO_8859_1))
+
+        val pdfOut = ByteArrayOutputStream().apply {
+            fun w(s: String) = write(s.toByteArray(Charsets.ISO_8859_1))
+            w("%PDF-1.4\n")
+            w("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+            w("2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n")
+            w("3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>\nendobj\n")
+            w("4 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F2 8 0 R >> >> /Contents 6 0 R >>\nendobj\n")
+            w("5 0 obj\n<< /Length ${page1Content.size} >>\nstream\n")
+            write(page1Content)
+            w("\nendstream\nendobj\n")
+            w("6 0 obj\n<< /Filter /FlateDecode /Length ${page2Compressed.size} >>\nstream\n")
+            write(page2Compressed)
+            w("\nendstream\nendobj\n")
+            w("7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+            w("8 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 9 0 R >>\nendobj\n")
+            w("9 0 obj\n<< /Filter /FlateDecode /Length ${cmapCompressed.size} >>\nstream\n")
+            write(cmapCompressed)
+            w("\nendstream\nendobj\n")
+            w("%%EOF")
+        }.toByteArray()
+
+        assertEquals("Page One Summary\nCopy Ready", PdfTextExtractor.extractPageText(pdfOut, 0))
+        assertEquals("Hi\nABC", PdfTextExtractor.extractPageText(pdfOut, 1))
+        assertEquals(listOf("Page One Summary\nCopy Ready", "Hi\nABC"), PdfTextExtractor.extractAllPagesText(pdfOut))
+        assertEquals("", PdfTextExtractor.extractPageText(pdfOut, 99))
+    }
+
+    @Test
+    fun documentTextExtractor_and_hitTargetRegistry_workForOfficeModelsAndSelection() {
+        val wordPage = WordPage(
+            pageNumber = 1,
+            blocks = listOf(
+                WordBlock(text = "Project Brief"),
+                WordBlock(text = "Key milestone", isBullet = true, bulletPrefix = "• "),
+                WordBlock(
+                    tableRows = listOf(
+                        WordTableRow(listOf(WordTableCell(listOf(WordBlock(text = "Col1"))), WordTableCell(listOf(WordBlock(text = "Col2"))))),
+                        WordTableRow(listOf(WordTableCell(listOf(WordBlock(text = "Val1"))), WordTableCell(listOf(WordBlock(text = "Val2")))))
+                    )
+                ),
+                WordBlock(
+                    chart = OfficeChart(
+                        title = "Growth",
+                        type = OfficeChartType.BAR,
+                        categories = listOf("Q1", "Q2"),
+                        series = listOf(ChartSeries("Sales", listOf(10.0, 25.0)))
+                    )
+                )
+            )
+        )
+        val wordText = DocumentTextExtractor.extractWordPageText(wordPage)
+        assertTrue(wordText.contains("Project Brief"))
+        assertTrue(wordText.contains("• Key milestone"))
+        assertTrue(wordText.contains("Col1 | Col2"))
+        assertTrue(wordText.contains("Growth"))
+        assertTrue(wordText.contains("Sales: 10.0, 25.0"))
+
+        val slide = SlidePage(
+            slideNumber = 2,
+            title = "Roadmap",
+            bodyLines = listOf("Offline copy menu", "Select all"),
+            notes = "Demo long press"
+        )
+        assertEquals("Roadmap\n• Offline copy menu\n• Select all\nSpeaker Notes: Demo long press", DocumentTextExtractor.extractSlideText(slide, includeNotes = true))
+        assertEquals("Roadmap\n• Offline copy menu\n• Select all", DocumentTextExtractor.extractSlideText(slide, includeNotes = false))
+
+        val workbook = ExcelWorkbook(
+            sheets = listOf(
+                ExcelSheet(
+                    name = "Q1",
+                    rows = listOf(
+                        ExcelRow(1, listOf(ExcelCell(0, "Item"), ExcelCell(1, "Total"))),
+                        ExcelRow(2, listOf(ExcelCell(0, "Books"), ExcelCell(1, "42")))
+                    )
+                )
+            )
+        )
+        val wbText = DocumentTextExtractor.extractWorkbookText(workbook)
+        assertTrue(wbText.contains("[Q1]"))
+        assertTrue(wbText.contains("Item | Total"))
+        assertTrue(wbText.contains("Books | 42"))
+
+        // Hit-target registry resolves smallest containing target in window coordinates
+        val registry = DocumentHitTargetRegistry()
+        registry.register("page", "Page", "Full page", Rect(0f, 0f, 1000f, 1000f))
+        registry.register("table", "Table", "Row A | Row B", Rect(100f, 200f, 600f, 500f))
+        registry.register("cell_a1", "Cell A1", "Row A", Rect(110f, 210f, 300f, 280f))
+        registry.register("blank", "Blank", "   ", Rect(120f, 220f, 160f, 250f))
+
+        assertEquals("cell_a1", registry.findTargetAt(Offset(140f, 230f))?.key)
+        assertEquals("Row A", registry.findTargetAt(Offset(140f, 230f))?.text)
+        assertEquals("table", registry.findTargetAt(Offset(500f, 400f))?.key)
+        assertEquals("page", registry.findTargetAt(Offset(50f, 50f))?.key)
+        assertNull(registry.findTargetAt(Offset(1200f, 1200f)))
+
+        registry.unregister("cell_a1")
+        assertEquals("table", registry.findTargetAt(Offset(140f, 230f))?.key)
     }
 }
