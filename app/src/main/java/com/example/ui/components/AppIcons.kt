@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.CropLandscape
 import androidx.compose.material.icons.filled.CropPortrait
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.CropLandscape
 import androidx.compose.material.icons.rounded.CropPortrait
@@ -178,6 +180,9 @@ object AppIcons {
 
     @Composable fun selectAll(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.SelectAll else Icons.Filled.SelectAll
+
+    @Composable fun copy(): ImageVector =
+        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ContentCopy else Icons.Filled.ContentCopy
 
     @Composable fun viewCarousel(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.ViewCarousel else Icons.Filled.ViewCarousel

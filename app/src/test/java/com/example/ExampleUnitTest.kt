@@ -4,12 +4,14 @@ import com.example.data.ChartSeries
 import com.example.data.DocAlignment
 import com.example.data.DocumentCacheManager
 import com.example.data.DocumentScanner
+import com.example.data.DocumentTextExtractor
 import com.example.data.ExcelCell
 import com.example.data.ExcelRow
 import com.example.data.ExcelSheet
 import com.example.data.ExcelWorkbook
 import com.example.data.LegacyOfficeBinaryParser
 import com.example.data.LosslessBitmapFormat
+import com.example.data.NormalizedRect
 import com.example.data.OfficeChart
 import com.example.data.OfficeChartType
 import com.example.data.OfficeContentSummary
@@ -18,10 +20,14 @@ import com.example.data.OfficeXmlFormatParser
 import com.example.data.OoxmlDocumentParser
 import com.example.data.OoxmlPresentationParser
 import com.example.data.OoxmlWorkbookParser
+import com.example.data.PageTextSource
 import com.example.data.ParsedDocument
 import com.example.data.PdfBitmapCachePolicy
+import com.example.data.PdfPageTextReader
 import com.example.data.PdfRenderQualityPolicy
+import com.example.data.PdfTextStreamExtractor
 import com.example.data.SlidePage
+import com.example.data.SpatialTextSelectionMath
 import com.example.data.WordBlock
 import com.example.data.WordImage
 import com.example.data.WordPage
@@ -58,6 +64,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Base64
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -2220,5 +2227,231 @@ class ExampleUnitTest {
         assertNull(
             DocumentScanner.detectDocTypeFromBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x00), "blob.bin", "application/octet-stream")
         )
+    }
+
+    @Test
+    fun pdfTextStreamExtractor_readsUncompressedFlateAndToUnicodeCmapPdfs() {
+        fun deflate(raw: ByteArray): ByteArray {
+            val deflater = Deflater()
+            deflater.setInput(raw)
+            deflater.finish()
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            deflater.end()
+            return out.toByteArray()
+        }
+
+        val page0Content = """
+            BT
+            /F1 12 Tf
+            72 720 Td
+            (Hello World) Tj
+            0 -18 Td
+            [(Second) -200 (Line)] TJ
+            ET
+        """.trimIndent().toByteArray(Charsets.ISO_8859_1)
+
+        val page1StreamRaw = "BT\n/F2 12 Tf\n72 700 Td\n<000100020003> Tj\n0 -16 Td\n<001000110012> Tj\nET".toByteArray(Charsets.ISO_8859_1)
+        val page1Compressed = deflate(page1StreamRaw)
+        val cmapText = """
+            beginbfchar
+            <0001> <0041>
+            <0002> <0042>
+            <0003> <0043>
+            endbfchar
+            beginbfrange
+            <0010> <0012> <0031>
+            endbfrange
+        """.trimIndent().toByteArray(Charsets.ISO_8859_1)
+
+        val pdfOut = ByteArrayOutputStream()
+        fun writeAscii(s: String) = pdfOut.write(s.toByteArray(Charsets.ISO_8859_1))
+
+        writeAscii("%PDF-1.5\n")
+        writeAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+        writeAscii("2 0 obj\n<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>\nendobj\n")
+        writeAscii("3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n")
+        writeAscii("4 0 obj\n<< /Length ${page0Content.size} >>\nstream\n")
+        pdfOut.write(page0Content)
+        writeAscii("\nendstream\nendobj\n")
+        writeAscii("5 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F2 7 0 R >> >> /Contents 6 0 R >>\nendobj\n")
+        writeAscii("6 0 obj\n<< /Filter /FlateDecode /Length ${page1Compressed.size} >>\nstream\n")
+        pdfOut.write(page1Compressed)
+        writeAscii("\nendstream\nendobj\n")
+        writeAscii("7 0 obj\n<< /Type /Font /Subtype /Type0 /ToUnicode 8 0 R >>\nendobj\n")
+        writeAscii("8 0 obj\n<< /Length ${cmapText.size} >>\nstream\n")
+        pdfOut.write(cmapText)
+        writeAscii("\nendstream\nendobj\n")
+        writeAscii("trailer\n<< /Root 1 0 R >>\n%%EOF\n")
+
+        val pdfBytes = pdfOut.toByteArray()
+        val p0 = PdfTextStreamExtractor.extractPageText(pdfBytes, 0)
+        assertTrue(p0.contains("Hello World"))
+        assertTrue(p0.contains("Second Line"))
+
+        val p1 = PdfTextStreamExtractor.extractPageText(pdfBytes, 1)
+        assertTrue(p1.contains("ABC"))
+        assertTrue(p1.contains("123"))
+
+        assertEquals(2, PdfTextStreamExtractor.extractAllPagesText(pdfBytes).size)
+    }
+
+    @Test
+    fun spatialTextSelectionMath_sortsSplitsAndMergesHighlights() {
+        val raw = listOf(
+            // Deliberately out of order & slight baseline jitter within line 0
+            "World" to NormalizedRect(0.32f, 0.103f, 0.45f, 0.133f),
+            "Hello" to NormalizedRect(0.10f, 0.100f, 0.28f, 0.130f),
+            // Multi-word phrase on line 1 that should split cleanly into individual words
+            "Monthly Budget Report" to NormalizedRect(0.10f, 0.22f, 0.65f, 0.25f)
+        )
+        val tokens = SpatialTextSelectionMath.normalizeAndSortTokens(raw)
+        assertEquals(listOf("Hello", "World", "Monthly", "Budget", "Report"), tokens.map { it.text })
+        assertEquals(0, tokens[0].lineIndex)
+        assertEquals(0, tokens[1].lineIndex)
+        assertEquals(1, tokens[2].lineIndex)
+        assertEquals(1, tokens[4].lineIndex)
+
+        // Direct hit and line-weighted nearest selection
+        assertEquals(0, SpatialTextSelectionMath.findNearestTokenIndex(tokens, 0.18f, 0.115f))
+        assertEquals(1, SpatialTextSelectionMath.findNearestTokenIndex(tokens, 0.85f, 0.118f))
+
+        // Selection handles reversed or ordered produce identical text and merged per-line bands
+        assertEquals(
+            "World\nMonthly Budget",
+            SpatialTextSelectionMath.extractSelectedText(tokens, 3, 1)
+        )
+        val highlights = SpatialTextSelectionMath.computeSelectionHighlightRects(tokens, 0, 4)
+        assertEquals(2, highlights.size)
+        assertTrue(highlights[0].left <= 0.101f && highlights[0].right >= 0.449f)
+        assertTrue(highlights[1].left <= 0.101f && highlights[1].right >= 0.649f)
+
+        // 90° clockwise rotation preserves valid normalized coordinates
+        val rotated = NormalizedRect(0.1f, 0.2f, 0.3f, 0.5f).rotateClockwise90()
+        assertEquals(0.5f, rotated.left, 0.001f)
+        assertEquals(0.1f, rotated.top, 0.001f)
+        assertEquals(0.8f, rotated.right, 0.001f)
+        assertEquals(0.3f, rotated.bottom, 0.001f)
+
+        // Plain-text fallback tokenization
+        val synth = SpatialTextSelectionMath.synthesizeTokensFromPlainText("Alpha Beta\nGamma")
+        assertEquals(listOf("Alpha", "Beta", "Gamma"), synth.map { it.text })
+        assertEquals("Alpha Beta\nGamma", SpatialTextSelectionMath.extractSelectedText(synth, 0, synth.lastIndex))
+    }
+
+    @Test
+    fun pdfPageTextReader_resolvesHybridPhotoImageAndVectorPdfModes() {
+        val ocrWords = listOf(
+            "Scanned" to NormalizedRect(0.10f, 0.15f, 0.28f, 0.19f),
+            "Invoice" to NormalizedRect(0.30f, 0.15f, 0.45f, 0.19f)
+        )
+
+        // 1. Photo / Image PDF (OCR only, no vector text)
+        val photoPdf = PdfPageTextReader.resolvePageTextResult(
+            pageIndex = 0,
+            ocrBoxes = ocrWords,
+            vectorEntries = emptyList(),
+            vectorStreamText = ""
+        )
+        assertEquals(PageTextSource.OCR_IMAGE_PDF, photoPdf.source)
+        assertEquals("Scanned Invoice", photoPdf.fullText)
+        assertEquals(2, photoPdf.tokens.size)
+
+        // 2. Hybrid Text + OCR PDF
+        val hybridPdf = PdfPageTextReader.resolvePageTextResult(
+            pageIndex = 0,
+            ocrBoxes = ocrWords,
+            vectorEntries = emptyList(),
+            vectorStreamText = "Scanned Invoice"
+        )
+        assertEquals(PageTextSource.HYBRID_VECTOR_AND_OCR, hybridPdf.source)
+        assertEquals("Scanned Invoice", hybridPdf.fullText)
+
+        // 3. Vector-only fallback when OCR yields nothing
+        val vectorOnly = PdfPageTextReader.resolvePageTextResult(
+            pageIndex = 1,
+            ocrBoxes = emptyList(),
+            vectorEntries = emptyList(),
+            vectorStreamText = "Vector Clause One\nVector Clause Two"
+        )
+        assertEquals(PageTextSource.NATIVE_VECTOR_PDF, vectorOnly.source)
+        assertEquals(6, vectorOnly.tokens.size)
+        assertEquals("Vector Clause One\nVector Clause Two", vectorOnly.fullText)
+
+        // 4. Empty blank page
+        val emptyPage = PdfPageTextReader.resolvePageTextResult(2, emptyList(), emptyList(), "")
+        assertTrue(emptyPage.isEmpty)
+    }
+
+    @Test
+    fun documentTextExtractor_extractsWordSlideExcelAndPlainText() {
+        val wordPage = WordPage(
+            pageNumber = 1,
+            blocks = listOf(
+                WordBlock(text = "Project Brief", isHeading = true),
+                WordBlock(
+                    text = "Offline point",
+                    isBullet = true,
+                    bulletPrefix = "• ",
+                    runs = listOf(WordRun("Offline "), WordRun("reader"))
+                ),
+                WordBlock(
+                    tableRows = listOf(
+                        WordTableRow(
+                            cells = listOf(
+                                WordTableCell(paragraphs = listOf(WordBlock(text = "Metric"))),
+                                WordTableCell(paragraphs = listOf(WordBlock(text = "Value")))
+                            )
+                        ),
+                        WordTableRow(
+                            cells = listOf(
+                                WordTableCell(paragraphs = listOf(WordBlock(text = "Pages"))),
+                                WordTableCell(paragraphs = listOf(WordBlock(text = "24")))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val wordText = DocumentTextExtractor.extractWordPageText(wordPage)
+        assertEquals("Project Brief\n• Offline reader\nMetric\tValue\nPages\t24", wordText)
+
+        val slide = SlidePage(
+            slideNumber = 1,
+            title = "Q4 Goals",
+            bodyLines = listOf("Zero network calls", "Fast PDF selection"),
+            notes = "Demo offline OCR"
+        )
+        val slideText = DocumentTextExtractor.extractSlideText(slide, includeNotes = true)
+        assertTrue(slideText.contains("Q4 Goals"))
+        assertTrue(slideText.contains("Fast PDF selection"))
+        assertTrue(slideText.contains("Speaker Notes: Demo offline OCR"))
+        assertFalse(DocumentTextExtractor.extractSlideText(slide, includeNotes = false).contains("Speaker Notes"))
+
+        val sheet = ExcelSheet(
+            name = "Summary",
+            rows = listOf(
+                ExcelRow(
+                    rowNumber = 1,
+                    cells = listOf(
+                        ExcelCell(colIndex = 2, text = "Total"),
+                        ExcelCell(colIndex = 0, text = "Item")
+                    )
+                ),
+                ExcelRow(
+                    rowNumber = 2,
+                    cells = listOf(
+                        ExcelCell(colIndex = 0, text = "Paper"),
+                        ExcelCell(colIndex = 2, text = "100")
+                    )
+                )
+            )
+        )
+        assertEquals("Item\tTotal\nPaper\t100", DocumentTextExtractor.extractExcelSheetText(sheet))
+        assertEquals("Line 1\nLine 2", DocumentTextExtractor.extractPlainTextPage(listOf("Line 1", "Line 2")))
     }
 }

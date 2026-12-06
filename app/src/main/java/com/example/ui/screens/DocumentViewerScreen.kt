@@ -61,6 +61,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -109,6 +110,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DocumentActionsHelper
 import com.example.data.DocumentParser
+import com.example.data.DocumentTextExtractor
 import com.example.data.OfficePageLayout
 import com.example.data.ParsedDocument
 import com.example.data.PdfDocumentSession
@@ -121,12 +123,14 @@ import com.example.model.OfficeRenderFormat
 import com.example.model.PageViewMode
 import com.example.model.ScreenOrientationPolicy
 import com.example.ui.components.AppIcons
+import com.example.ui.components.CustomSelectAndCopyContainer
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.DocumentActionDropdownMenu
 import com.example.ui.components.DocumentInfoSheet
 import com.example.ui.components.OfficeOriginalExcelContent
 import com.example.ui.components.OfficeOriginalSlideCard
 import com.example.ui.components.OfficeOriginalWordPaperCard
+import com.example.ui.components.PdfPageTextSelectionLayer
 import com.example.ui.components.ReaderZoomMath
 import com.example.ui.components.ReaderZoomState
 import com.example.ui.components.RenameDocumentDialog
@@ -193,6 +197,14 @@ fun DocumentViewerScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
+    var feedbackMessage by remember(document.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(feedbackMessage) {
+        if (feedbackMessage != null) {
+            delay(1800L)
+            feedbackMessage = null
+        }
+    }
 
     var isReaderUiVisible by remember(document.id) { mutableStateOf(true) }
     var uiInteractionNonce by remember(document.id) { mutableIntStateOf(0) }
@@ -270,7 +282,8 @@ fun DocumentViewerScreen(
         }
     }
 
-    val hasOpenOverlay = menuExpanded || showRenameDialog || showDeleteDialog || showInfoSheet
+    val hasOpenOverlay = menuExpanded || showRenameDialog || showDeleteDialog ||
+        showInfoSheet || readerZoomState.isSelectionActive
     LaunchedEffect(
         isReaderUiVisible,
         settings.autoHideReaderUi,
@@ -474,7 +487,8 @@ fun DocumentViewerScreen(
                         bottomClearance = navBarReserve,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
-                        onToggleUi = toggleReaderUi
+                        onToggleUi = toggleReaderUi,
+                        onFeedbackMessage = { feedbackMessage = it }
                     )
                     is ParsedDocument.Word -> PagedOrContinuousViewer(
                         items = doc.pages,
@@ -514,7 +528,9 @@ fun DocumentViewerScreen(
                                     fontSizeSp = settings.docxFontSizeSp,
                                     lineSpacingMult = settings.docxLineSpacing,
                                     justifyBodyText = settings.docxJustifyText,
-                                    darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme
+                                    darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme,
+                                    onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
+                                    onFeedbackMessage = { feedbackMessage = it }
                                 )
                             }
                         },
@@ -525,7 +541,9 @@ fun DocumentViewerScreen(
                                 fontSizeSp = settings.docxFontSizeSp,
                                 lineSpacingMult = settings.docxLineSpacing,
                                 justifyBodyText = settings.docxJustifyText,
-                                darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme
+                                darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme,
+                                onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
+                                onFeedbackMessage = { feedbackMessage = it }
                             )
                         }
                     )
@@ -568,7 +586,9 @@ fun DocumentViewerScreen(
                                     accentColor = currentDoc.type.pillColor,
                                     showNotes = settings.showPptSpeakerNotes,
                                     baseFontSizeSp = settings.pptFontSizeSp,
-                                    showSlideNumbers = settings.pptShowSlideNumbers
+                                    showSlideNumbers = settings.pptShowSlideNumbers,
+                                    onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
+                                    onFeedbackMessage = { feedbackMessage = it }
                                 )
                             }
                         },
@@ -580,7 +600,9 @@ fun DocumentViewerScreen(
                                 accentColor = currentDoc.type.pillColor,
                                 showNotes = settings.showPptSpeakerNotes,
                                 baseFontSizeSp = settings.pptFontSizeSp,
-                                showSlideNumbers = settings.pptShowSlideNumbers
+                                showSlideNumbers = settings.pptShowSlideNumbers,
+                                onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
+                                onFeedbackMessage = { feedbackMessage = it }
                             )
                         }
                     )
@@ -599,7 +621,8 @@ fun DocumentViewerScreen(
                         pillContentColor = pagePillContentColor,
                         wrapCellText = settings.xlsxWrapCellText,
                         highlightHeaderRow = settings.xlsxHighlightHeaderRow,
-                        alternateRowShading = settings.xlsxAlternateRowShading
+                        alternateRowShading = settings.xlsxAlternateRowShading,
+                        onFeedbackMessage = { feedbackMessage = it }
                     )
                     is ParsedDocument.PlainText -> PlainTextViewerContent(
                         fullText = doc.fullText,
@@ -620,7 +643,8 @@ fun DocumentViewerScreen(
                         bottomClearance = navBarReserve,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
-                        onToggleUi = toggleReaderUi
+                        onToggleUi = toggleReaderUi,
+                        onFeedbackMessage = { feedbackMessage = it }
                     )
                 }
             }
@@ -870,6 +894,29 @@ fun DocumentViewerScreen(
                 }
             }
             NavigationBarSideBackdrop(color = bottomBarColor)
+
+            AnimatedVisibility(
+                visible = feedbackMessage != null,
+                enter = if (animationsEnabled) fadeIn(tween(150)) + scaleIn(initialScale = 0.92f) else EnterTransition.None,
+                exit = if (animationsEnabled) fadeOut(tween(150)) + scaleOut(targetScale = 0.92f) else ExitTransition.None,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 66.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shadowElevation = 6.dp
+                ) {
+                    Text(
+                        text = feedbackMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                }
+            }
         }
     }
 
@@ -1157,7 +1204,8 @@ private fun PdfViewerContent(
     bottomClearance: Dp,
     zoomState: ReaderZoomState,
     onZoomInteraction: () -> Unit,
-    onToggleUi: () -> Unit
+    onToggleUi: () -> Unit,
+    onFeedbackMessage: (String) -> Unit
 ) {
     val pageIndices = remember(session) { (0 until session.pageCount).toList() }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1190,7 +1238,9 @@ private fun PdfViewerContent(
                     targetWidthPx = targetWidthPx,
                     invertInDark = invertInDark,
                     topClearance = topClearance,
-                    bottomClearance = bottomClearance
+                    bottomClearance = bottomClearance,
+                    zoomState = zoomState,
+                    onFeedbackMessage = onFeedbackMessage
                 )
             },
             continuousItemContent = { _, pageIndex ->
@@ -1199,7 +1249,9 @@ private fun PdfViewerContent(
                     pageIndex = pageIndex,
                     targetWidthPx = targetWidthPx,
                     invertInDark = invertInDark,
-                    fitToViewportBounds = false
+                    fitToViewportBounds = false,
+                    zoomState = zoomState,
+                    onFeedbackMessage = onFeedbackMessage
                 )
             }
         )
@@ -1214,6 +1266,8 @@ private fun FittedPdfPageCard(
     invertInDark: Boolean,
     topClearance: Dp,
     bottomClearance: Dp,
+    zoomState: ReaderZoomState,
+    onFeedbackMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
@@ -1235,7 +1289,9 @@ private fun FittedPdfPageCard(
             invertInDark = invertInDark,
             maxContainerWidth = maxWidth,
             maxContainerHeight = maxHeight,
-            fitToViewportBounds = true
+            fitToViewportBounds = true,
+            zoomState = zoomState,
+            onFeedbackMessage = onFeedbackMessage
         )
     }
 }
@@ -1259,6 +1315,8 @@ private fun PdfPageBitmapCard(
     pageIndex: Int,
     targetWidthPx: Int,
     invertInDark: Boolean,
+    zoomState: ReaderZoomState,
+    onFeedbackMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     maxContainerWidth: Dp = Dp.Unspecified,
     maxContainerHeight: Dp = Dp.Unspecified,
@@ -1311,14 +1369,25 @@ private fun PdfPageBitmapCard(
         modifier = modifier.then(sizeModifier)
     ) {
         if (bmp != null) {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = "PDF Page ${pageIndex + 1}",
-                contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.High,
-                colorFilter = if (invertInDark) PdfInvertColorFilter else null,
-                modifier = Modifier.fillMaxSize()
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "PDF Page ${pageIndex + 1}",
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High,
+                    colorFilter = if (invertInDark) PdfInvertColorFilter else null,
+                    modifier = Modifier.fillMaxSize()
+                )
+                PdfPageTextSelectionLayer(
+                    session = session,
+                    pageIndex = pageIndex,
+                    isReady = true,
+                    onSelectionActiveChanged = { zoomState.setSelectionActive(it) },
+                    onHandleDraggingChanged = { zoomState.setSelectionDragging(it) },
+                    onFeedbackMessage = onFeedbackMessage,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -1350,7 +1419,8 @@ private fun PlainTextViewerContent(
     bottomClearance: Dp,
     zoomState: ReaderZoomState,
     onZoomInteraction: () -> Unit,
-    onToggleUi: () -> Unit
+    onToggleUi: () -> Unit,
+    onFeedbackMessage: (String) -> Unit
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
     val safeLinesPerPage = linesPerPage.coerceIn(20, 80)
@@ -1410,28 +1480,35 @@ private fun PlainTextViewerContent(
                                 .widthIn(max = maxWidthDp)
                                 .clip(RoundedCornerShape(14.dp))
                         ) {
-                            LazyColumn(
-                                userScrollEnabled = zoomState.canInnerScroll,
-                                modifier = wrapModifier,
-                                contentPadding = PaddingValues(
-                                    start = padLeft,
-                                    end = padRight,
-                                    top = padTop,
-                                    bottom = padBottom
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            CustomSelectAndCopyContainer(
+                                allTextFallback = { DocumentTextExtractor.extractPlainTextPage(pageLines) },
+                                onSelectionActiveChanged = { zoomState.setSelectionActive(it) },
+                                onFeedbackMessage = onFeedbackMessage,
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                itemsIndexed(pageLines) { idx, line ->
-                                    PlainTextLine(
-                                        lineNumber = lineOffset + idx + 1,
-                                        line = line,
-                                        showLineNumber = showLineNumbers,
-                                        wordWrap = wordWrap,
-                                        useMonospace = useMonospace,
-                                        fontSizeSp = fontSizeSp,
-                                        tabSize = tabSize,
-                                        lineSpacingMult = lineSpacingMult
-                                    )
+                                LazyColumn(
+                                    userScrollEnabled = zoomState.canInnerScroll,
+                                    modifier = wrapModifier,
+                                    contentPadding = PaddingValues(
+                                        start = padLeft,
+                                        end = padRight,
+                                        top = padTop,
+                                        bottom = padBottom
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    itemsIndexed(pageLines) { idx, line ->
+                                        PlainTextLine(
+                                            lineNumber = lineOffset + idx + 1,
+                                            line = line,
+                                            showLineNumber = showLineNumbers,
+                                            wordWrap = wordWrap,
+                                            useMonospace = useMonospace,
+                                            fontSizeSp = fontSizeSp,
+                                            tabSize = tabSize,
+                                            lineSpacingMult = lineSpacingMult
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1468,29 +1545,36 @@ private fun PlainTextViewerContent(
                         null
                     }
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        userScrollEnabled = zoomState.canInnerScroll,
-                        modifier = wrapModifier.background(MaterialTheme.colorScheme.surface),
-                        contentPadding = PaddingValues(
-                            start = padLeft,
-                            end = padRight,
-                            top = topClearance + padTop,
-                            bottom = bottomClearance + 68.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    CustomSelectAndCopyContainer(
+                        allTextFallback = { fullText },
+                        onSelectionActiveChanged = { zoomState.setSelectionActive(it) },
+                        onFeedbackMessage = onFeedbackMessage,
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(allLines) { idx, line ->
-                            PlainTextLine(
-                                lineNumber = idx + 1,
-                                line = line,
-                                showLineNumber = showLineNumbers,
-                                wordWrap = wordWrap,
-                                useMonospace = useMonospace,
-                                fontSizeSp = fontSizeSp,
-                                tabSize = tabSize,
-                                lineSpacingMult = lineSpacingMult
-                            )
+                        LazyColumn(
+                            state = listState,
+                            userScrollEnabled = zoomState.canInnerScroll,
+                            modifier = wrapModifier.background(MaterialTheme.colorScheme.surface),
+                            contentPadding = PaddingValues(
+                                start = padLeft,
+                                end = padRight,
+                                top = topClearance + padTop,
+                                bottom = bottomClearance + 68.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            itemsIndexed(allLines) { idx, line ->
+                                PlainTextLine(
+                                    lineNumber = idx + 1,
+                                    line = line,
+                                    showLineNumber = showLineNumbers,
+                                    wordWrap = wordWrap,
+                                    useMonospace = useMonospace,
+                                    fontSizeSp = fontSizeSp,
+                                    tabSize = tabSize,
+                                    lineSpacingMult = lineSpacingMult
+                                )
+                            }
                         }
                     }
                 }
@@ -1557,15 +1641,17 @@ private fun PlainTextLine(
         verticalAlignment = Alignment.Top
     ) {
         if (showLineNumber) {
-            Text(
-                text = lineNumber.toString().padStart(4, ' '),
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = (fontSizeSp - 2.5f).coerceAtLeast(10f).sp
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier.padding(end = 10.dp, top = 2.dp)
-            )
+            DisableSelection {
+                Text(
+                    text = lineNumber.toString().padStart(4, ' '),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (fontSizeSp - 2.5f).coerceAtLeast(10f).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(end = 10.dp, top = 2.dp)
+                )
+            }
         }
         Text(
             text = displayLine,

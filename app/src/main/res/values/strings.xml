@@ -20,6 +20,12 @@
     <string name="action_zoom_out">Zoom out</string>
     <string name="action_clear_selection">Clear selection</string>
     <string name="action_select_all">Select all</string>
+    <string name="action_copy">Copy</string>
+    <string name="msg_copied_to_clipboard">Copied to clipboard</string>
+    <string name="msg_reading_page_text">Reading text…</string>
+    <string name="msg_no_readable_text">No readable text found on this page</string>
+    <string name="cd_selection_start_handle">Move selection start handle</string>
+    <string name="cd_selection_end_handle">Move selection end handle</string>
     <string name="grant_storage_button">Grant Storage Access</string>
     <string name="grant_storage_title">Storage Access Needed</string>
     <string name="grant_storage_message">Allow D0C View to scan, read, rename, and delete your offline PDF, Word, Excel, PowerPoint, and Text documents across device storage and hidden folders.</string>

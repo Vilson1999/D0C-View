@@ -50,6 +50,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DocAlignment
+import com.example.data.DocumentTextExtractor
 import com.example.data.ExcelWorkbook
 import com.example.data.OfficeChart
 import com.example.data.OfficeChartType
@@ -133,7 +135,9 @@ fun OfficeOriginalWordPaperCard(
     fontSizeSp: Float,
     lineSpacingMult: Float = 1.4f,
     justifyBodyText: Boolean = false,
-    darkPaper: Boolean = false
+    darkPaper: Boolean = false,
+    onSelectionActiveChanged: (Boolean) -> Unit = {},
+    onFeedbackMessage: (String) -> Unit = {}
 ) {
     val padLeft = (layout.marginLeftPt * 0.36f).coerceIn(12f, 36f).dp
     val padRight = (layout.marginRightPt * 0.36f).coerceIn(12f, 36f).dp
@@ -165,38 +169,47 @@ fun OfficeOriginalWordPaperCard(
                 .defaultMinSize(minHeight = minPageHeight)
                 .testTag("word_original_page_${page.pageNumber}")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = padLeft, end = padRight, top = padTop, bottom = padBottom),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            CustomSelectAndCopyContainer(
+                allTextFallback = { DocumentTextExtractor.extractWordPageText(page) },
+                onSelectionActiveChanged = onSelectionActiveChanged,
+                onFeedbackMessage = onFeedbackMessage,
+                modifier = Modifier.fillMaxWidth()
             ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Page ${page.pageNumber}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = paperMuted
-                )
-            }
-            HorizontalDivider(color = dividerColor)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = padLeft, end = padRight, top = padTop, bottom = padBottom),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DisableSelection {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Page ${page.pageNumber}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = paperMuted
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = dividerColor)
 
-            page.blocks.forEach { block ->
-                WordRichBlockContent(
-                    block = block,
-                    baseFontSizeSp = fontSizeSp,
-                    defaultInkColor = paperInk,
-                    accentColor = Color(0xFF2563EB),
-                    borderColor = paperBorderColor,
-                    lineSpacingOverride = lineSpacingMult,
-                    justifyBodyText = justifyBodyText,
-                    darkPaper = darkPaper
-                )
+                    page.blocks.forEach { block ->
+                        WordRichBlockContent(
+                            block = block,
+                            baseFontSizeSp = fontSizeSp,
+                            defaultInkColor = paperInk,
+                            accentColor = Color(0xFF2563EB),
+                            borderColor = paperBorderColor,
+                            lineSpacingOverride = lineSpacingMult,
+                            justifyBodyText = justifyBodyText,
+                            darkPaper = darkPaper
+                        )
+                    }
+                }
             }
-        }
         }
     }
 }
@@ -209,7 +222,9 @@ fun OfficeOriginalSlideCard(
     accentColor: Color,
     showNotes: Boolean = true,
     baseFontSizeSp: Float = 15f,
-    showSlideNumbers: Boolean = true
+    showSlideNumbers: Boolean = true,
+    onSelectionActiveChanged: (Boolean) -> Unit = {},
+    onFeedbackMessage: (String) -> Unit = {}
 ) {
     val slideBg = slide.backgroundRgb?.let(::rgbIntToColor) ?: Color.White
     val isDarkBg = slide.backgroundRgb?.let(::isDarkRgb) ?: false
@@ -221,97 +236,107 @@ fun OfficeOriginalSlideCard(
 
     val maxSlideWidthDp = if (layout.isLandscape) 880.dp else 680.dp
 
-    Column(
+    CustomSelectAndCopyContainer(
+        allTextFallback = { DocumentTextExtractor.extractSlideText(slide, includeNotes = showNotes) },
+        onSelectionActiveChanged = onSelectionActiveChanged,
+        onFeedbackMessage = onFeedbackMessage,
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = maxSlideWidthDp)
-            .testTag("slide_original_card_${slide.slideNumber}"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .testTag("slide_original_card_${slide.slideNumber}")
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val minSlideHeight = (minOf(maxWidth, maxSlideWidthDp) / aspect).coerceIn(190.dp, 880.dp)
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = slideBg,
-                border = BorderStroke(1.dp, PaperBorder),
-                shadowElevation = 3.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .defaultMinSize(minHeight = minSlideHeight)
-            ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Box(
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val minSlideHeight = (minOf(maxWidth, maxSlideWidthDp) / aspect).coerceIn(190.dp, 880.dp)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = slideBg,
+                    border = BorderStroke(1.dp, PaperBorder),
+                    shadowElevation = 3.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
-                        .background(accentColor)
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = padH, vertical = padV),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .defaultMinSize(minHeight = minSlideHeight)
                 ) {
-                    if (showSlideNumbers) {
-                        Text(
-                            text = "SLIDE ${slide.slideNumber} OF $totalSlides",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accentColor,
-                            fontWeight = FontWeight.Bold
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .background(accentColor)
                         )
-                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = padH, vertical = padV),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (showSlideNumbers) {
+                                DisableSelection {
+                                    Text(
+                                        text = "SLIDE ${slide.slideNumber} OF $totalSlides",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accentColor,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
 
-                    if (slide.blocks.isNotEmpty()) {
-                        slide.blocks.forEachIndexed { idx, block ->
-                            val effectiveBlock = if (idx == 0 && !block.isHeading && block.image == null && block.chart == null && block.tableRows.isEmpty()) {
-                                block.copy(isHeading = true, headingLevel = 1)
+                            if (slide.blocks.isNotEmpty()) {
+                                slide.blocks.forEachIndexed { idx, block ->
+                                    val effectiveBlock = if (idx == 0 && !block.isHeading && block.image == null && block.chart == null && block.tableRows.isEmpty()) {
+                                        block.copy(isHeading = true, headingLevel = 1)
+                                    } else {
+                                        block
+                                    }
+                                    WordRichBlockContent(
+                                        block = effectiveBlock,
+                                        baseFontSizeSp = baseFontSizeSp,
+                                        defaultInkColor = primaryInk,
+                                        accentColor = accentColor,
+                                        borderColor = if (isDarkBg) Color(0xFF475569) else PaperBorder
+                                    )
+                                    if (idx == 0 && slide.blocks.size > 1) {
+                                        HorizontalDivider(color = if (isDarkBg) Color(0xFF334155) else Color(0xFFE2E8F0))
+                                    }
+                                }
                             } else {
-                                block
-                            }
-                            WordRichBlockContent(
-                                block = effectiveBlock,
-                                baseFontSizeSp = baseFontSizeSp,
-                                defaultInkColor = primaryInk,
-                                accentColor = accentColor,
-                                borderColor = if (isDarkBg) Color(0xFF475569) else PaperBorder
-                            )
-                            if (idx == 0 && slide.blocks.size > 1) {
-                                HorizontalDivider(color = if (isDarkBg) Color(0xFF334155) else Color(0xFFE2E8F0))
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = slide.title,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = (baseFontSizeSp + 6f).sp,
-                                lineHeight = ((baseFontSizeSp + 6f) * 1.25f).sp
-                            ),
-                            color = primaryInk
-                        )
-                        if (slide.bodyLines.isNotEmpty()) {
-                            HorizontalDivider(color = if (isDarkBg) Color(0xFF334155) else Color(0xFFE2E8F0))
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                slide.bodyLines.forEach { line ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "•",
-                                            color = accentColor,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = baseFontSizeSp.sp
-                                        )
-                                        Text(
-                                            text = line,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontSize = baseFontSizeSp.sp,
-                                                lineHeight = (baseFontSizeSp * 1.4f).sp
-                                            ),
-                                            color = primaryInk,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                Text(
+                                    text = slide.title,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = (baseFontSizeSp + 6f).sp,
+                                        lineHeight = ((baseFontSizeSp + 6f) * 1.25f).sp
+                                    ),
+                                    color = primaryInk
+                                )
+                                if (slide.bodyLines.isNotEmpty()) {
+                                    HorizontalDivider(color = if (isDarkBg) Color(0xFF334155) else Color(0xFFE2E8F0))
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        slide.bodyLines.forEach { line ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "•",
+                                                    color = accentColor,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = baseFontSizeSp.sp
+                                                )
+                                                Text(
+                                                    text = line,
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = baseFontSizeSp.sp,
+                                                        lineHeight = (baseFontSizeSp * 1.4f).sp
+                                                    ),
+                                                    color = primaryInk,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -319,28 +344,29 @@ fun OfficeOriginalSlideCard(
                     }
                 }
             }
-        }
-        }
 
-        if (showNotes && slide.notes.isNotBlank()) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = "Speaker Notes",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = slide.notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            if (showNotes && slide.notes.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        DisableSelection {
+                            Text(
+                                text = "Speaker Notes",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = slide.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -770,7 +796,8 @@ fun OfficeOriginalExcelContent(
     pillContentColor: Color = MaterialTheme.colorScheme.onBackground,
     wrapCellText: Boolean = true,
     highlightHeaderRow: Boolean = true,
-    alternateRowShading: Boolean = true
+    alternateRowShading: Boolean = true,
+    onFeedbackMessage: (String) -> Unit = {}
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
     var selectedSheetIdx by remember(workbook) { mutableIntStateOf(0) }
@@ -936,131 +963,144 @@ fun OfficeOriginalExcelContent(
                                 .defaultMinSize(minHeight = minSheetHeight)
                                 .testTag("excel_original_grid")
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (canFitAllColumns) {
-                                            Modifier
-                                        } else {
-                                            Modifier.horizontalScroll(hScroll, enabled = zoomState.canInnerScroll)
-                                        }
-                                    )
+                            CustomSelectAndCopyContainer(
+                                allTextFallback = { DocumentTextExtractor.extractExcelSheetText(sheet) },
+                                onSelectionActiveChanged = { active ->
+                                    zoomState.setSelectionActive(active)
+                                },
+                                onFeedbackMessage = onFeedbackMessage,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                if (showGridlines) {
-                                    Row(
-                                        modifier = Modifier.background(Color(0xFFF1F5F9))
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(rowHeaderWidth)
-                                                .height(30.dp)
-                                                .border(0.5.dp, PaperBorder),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("#", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PaperInkMuted)
-                                        }
-                                        for (c in 0 until totalCols) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(fittedColWidths[c])
-                                                    .height(30.dp)
-                                                    .border(0.5.dp, PaperBorder),
-                                                contentAlignment = Alignment.Center
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (canFitAllColumns) {
+                                                Modifier
+                                            } else {
+                                                Modifier.horizontalScroll(hScroll, enabled = zoomState.canInnerScroll)
+                                            }
+                                        )
+                                ) {
+                                    if (showGridlines) {
+                                        DisableSelection {
+                                            Row(
+                                                modifier = Modifier.background(Color(0xFFF1F5F9))
                                             ) {
-                                                Text(
-                                                    text = OoxmlWorkbookParser.columnLetter(c),
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = PaperInkMuted,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Clip
-                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(rowHeaderWidth)
+                                                        .height(30.dp)
+                                                        .border(0.5.dp, PaperBorder),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text("#", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PaperInkMuted)
+                                                }
+                                                for (c in 0 until totalCols) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(fittedColWidths[c])
+                                                            .height(30.dp)
+                                                            .border(0.5.dp, PaperBorder),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = OoxmlWorkbookParser.columnLetter(c),
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = PaperInkMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Clip
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                sheet.rows.forEachIndexed { rIdx, row ->
-                                    val cellsByCol = remember(row) { row.cells.associateBy { it.colIndex } }
-                                    Row(
-                                        modifier = Modifier.background(
-                                            when {
-                                                highlightHeaderRow && row.isHeaderLikely -> Color(0xFFECFDF5)
-                                                alternateRowShading && rIdx % 2 == 1 -> Color(0xFFF8FAFC)
-                                                else -> Color.White
-                                            }
-                                        )
-                                    ) {
-                                        if (showGridlines) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(rowHeaderWidth)
-                                                    .defaultMinSize(minHeight = 32.dp)
-                                                    .background(Color(0xFFF8FAFC))
-                                                    .border(0.5.dp, PaperBorder)
-                                                    .padding(horizontal = 3.dp, vertical = 6.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = row.rowNumber.toString(),
-                                                    fontSize = 11.sp,
-                                                    color = PaperInkMuted,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
-
-                                        var col = 0
-                                        while (col < totalCols) {
-                                            val cell = cellsByCol[col]
-                                            val span = (cell?.colSpan ?: 1).coerceIn(1, totalCols - col)
-                                            var widthDp = 0.dp
-                                            for (s in 0 until span) {
-                                                widthDp += fittedColWidths[col + s]
-                                            }
-                                            val bg = cell?.backgroundRgb?.let(::rgbIntToColor)
-                                            val ink = when {
-                                                cell?.textColorRgb != null -> rgbIntToColor(cell.textColorRgb)
-                                                cell?.backgroundRgb != null && isDarkRgb(cell.backgroundRgb) -> Color.White
-                                                else -> PaperInkPrimary
-                                            }
-                                            val align = when (cell?.alignment) {
-                                                DocAlignment.CENTER -> TextAlign.Center
-                                                DocAlignment.RIGHT -> TextAlign.End
-                                                else -> if (cell?.isNumericOrDate == true) TextAlign.End else TextAlign.Start
-                                            }
-
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(widthDp)
-                                                    .defaultMinSize(minHeight = 32.dp)
-                                                    .clipToBounds()
-                                                    .then(if (bg != null) Modifier.background(bg) else Modifier)
-                                                    .then(if (showGridlines) Modifier.border(0.5.dp, PaperBorder) else Modifier)
-                                                    .padding(horizontal = cellHorizontalPad, vertical = 6.dp),
-                                                contentAlignment = Alignment.CenterStart
-                                            ) {
-                                                if (cell != null && cell.text.isNotEmpty()) {
-                                                    Text(
-                                                        text = cell.text,
-                                                        fontSize = cellFont.sp,
-                                                        fontWeight = if (cell.isBold || (highlightHeaderRow && row.isHeaderLikely)) {
-                                                            FontWeight.Bold
-                                                        } else {
-                                                            FontWeight.Normal
-                                                        },
-                                                        fontStyle = if (cell.isItalic) FontStyle.Italic else FontStyle.Normal,
-                                                        color = ink,
-                                                        textAlign = align,
-                                                        softWrap = wrapCellText,
-                                                        maxLines = if (wrapCellText) 4 else 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    )
+                                    sheet.rows.forEachIndexed { rIdx, row ->
+                                        val cellsByCol = remember(row) { row.cells.associateBy { it.colIndex } }
+                                        Row(
+                                            modifier = Modifier.background(
+                                                when {
+                                                    highlightHeaderRow && row.isHeaderLikely -> Color(0xFFECFDF5)
+                                                    alternateRowShading && rIdx % 2 == 1 -> Color(0xFFF8FAFC)
+                                                    else -> Color.White
+                                                }
+                                            )
+                                        ) {
+                                            if (showGridlines) {
+                                                DisableSelection {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(rowHeaderWidth)
+                                                            .defaultMinSize(minHeight = 32.dp)
+                                                            .background(Color(0xFFF8FAFC))
+                                                            .border(0.5.dp, PaperBorder)
+                                                            .padding(horizontal = 3.dp, vertical = 6.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = row.rowNumber.toString(),
+                                                            fontSize = 11.sp,
+                                                            color = PaperInkMuted,
+                                                            maxLines = 1
+                                                        )
+                                                    }
                                                 }
                                             }
-                                            col += span
+
+                                            var col = 0
+                                            while (col < totalCols) {
+                                                val cell = cellsByCol[col]
+                                                val span = (cell?.colSpan ?: 1).coerceIn(1, totalCols - col)
+                                                var widthDp = 0.dp
+                                                for (s in 0 until span) {
+                                                    widthDp += fittedColWidths[col + s]
+                                                }
+                                                val bg = cell?.backgroundRgb?.let(::rgbIntToColor)
+                                                val ink = when {
+                                                    cell?.textColorRgb != null -> rgbIntToColor(cell.textColorRgb)
+                                                    cell?.backgroundRgb != null && isDarkRgb(cell.backgroundRgb) -> Color.White
+                                                    else -> PaperInkPrimary
+                                                }
+                                                val align = when (cell?.alignment) {
+                                                    DocAlignment.CENTER -> TextAlign.Center
+                                                    DocAlignment.RIGHT -> TextAlign.End
+                                                    else -> if (cell?.isNumericOrDate == true) TextAlign.End else TextAlign.Start
+                                                }
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(widthDp)
+                                                        .defaultMinSize(minHeight = 32.dp)
+                                                        .clipToBounds()
+                                                        .then(if (bg != null) Modifier.background(bg) else Modifier)
+                                                        .then(if (showGridlines) Modifier.border(0.5.dp, PaperBorder) else Modifier)
+                                                        .padding(horizontal = cellHorizontalPad, vertical = 6.dp),
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
+                                                    if (cell != null && cell.text.isNotEmpty()) {
+                                                        Text(
+                                                            text = cell.text,
+                                                            fontSize = cellFont.sp,
+                                                            fontWeight = if (cell.isBold || (highlightHeaderRow && row.isHeaderLikely)) {
+                                                                FontWeight.Bold
+                                                            } else {
+                                                                FontWeight.Normal
+                                                            },
+                                                            fontStyle = if (cell.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                                            color = ink,
+                                                            textAlign = align,
+                                                            softWrap = wrapCellText,
+                                                            maxLines = if (wrapCellText) 4 else 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
+                                                    }
+                                                }
+                                                col += span
+                                            }
                                         }
                                     }
                                 }

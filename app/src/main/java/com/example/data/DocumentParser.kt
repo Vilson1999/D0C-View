@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.annotation.RequiresApi
 import com.example.DocViewApplication
 import com.example.model.AppSettings
 import com.example.model.DocType
@@ -103,7 +105,8 @@ class PdfDocumentSession(
     private val cacheManager: DocumentCacheManager,
     val viewOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
     val isFirstPageNaturallyLandscape: Boolean = false,
-    private val firstPageAspectRatio: Float = 0.707f
+    private val firstPageAspectRatio: Float = 0.707f,
+    private val pdfBytesLoader: (() -> ByteArray?)? = null
 ) {
     private val effectiveCacheKey: String = if (viewOrientation == DocumentViewOrientation.AUTO) {
         docKey
@@ -114,6 +117,12 @@ class PdfDocumentSession(
     private val pageAspectRatios = ConcurrentHashMap<Int, Float>().apply {
         put(0, firstPageAspectRatio.coerceIn(0.35f, 3.0f))
     }
+    private val pageTextCache = ConcurrentHashMap<Int, PageTextResult>()
+    private val vectorStreamMutex = Mutex()
+    @Volatile
+    private var cachedVectorStreamPages: List<String>? = null
+    @Volatile
+    private var vectorStreamLoaded = false
     @Volatile
     private var isClosed = false
     val pageCount: Int get() = if (isClosed) 0 else renderer.pageCount
@@ -125,6 +134,17 @@ class PdfDocumentSession(
         if (isClosed) return null
         val safeWidth = PdfRenderQualityPolicy.normalizeRequestedWidth(targetWidthPx)
         return cacheManager.getMemoryPdfPageBitmap(effectiveCacheKey, index, safeWidth)
+    }
+
+    fun peekCachedPageText(index: Int): PageTextResult? {
+        if (isClosed) return null
+        return pageTextCache[index]
+    }
+
+    fun putCachedPageText(index: Int, result: PageTextResult) {
+        if (!isClosed && index >= 0) {
+            pageTextCache[index] = result
+        }
     }
 
     suspend fun renderPage(
@@ -194,6 +214,92 @@ class PdfDocumentSession(
         }
     }
 
+    suspend fun renderBitmapForTextRecognition(
+        index: Int,
+        minWidthPx: Int = 1440
+    ): Pair<Bitmap, Boolean>? = withContext(Dispatchers.IO) {
+        if (isClosed || index !in 0 until pageCount) return@withContext null
+        val ocrWidth = PdfRenderQualityPolicy.normalizeRequestedWidth(minWidthPx)
+        cacheManager.getMemoryPdfPageBitmap(effectiveCacheKey, index, ocrWidth)?.let { cached ->
+            if (!cached.isRecycled && cached.width >= 1100) {
+                return@withContext cached to false
+            }
+        }
+        mutex.withLock {
+            if (isClosed || index !in 0 until renderer.pageCount) return@withLock null
+            runCatching {
+                renderer.openPage(index).use { page ->
+                    val needsRotate = when (viewOrientation) {
+                        DocumentViewOrientation.AUTO -> false
+                        DocumentViewOrientation.PORTRAIT -> page.width > page.height
+                        DocumentViewOrientation.LANDSCAPE -> page.width < page.height
+                    }
+                    val (rawW, rawH) = PdfRenderQualityPolicy.resolveRenderSize(
+                        pageWidth = page.width,
+                        pageHeight = page.height,
+                        requestedDisplayWidthPx = ocrWidth,
+                        needsRotate = needsRotate
+                    )
+                    val rawBitmap = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888)
+                    rawBitmap.eraseColor(Color.WHITE)
+                    page.render(rawBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    val finalBitmap = if (needsRotate) {
+                        val matrix = Matrix().apply { postRotate(90f) }
+                        val rotated = Bitmap.createBitmap(
+                            rawBitmap,
+                            0,
+                            0,
+                            rawBitmap.width,
+                            rawBitmap.height,
+                            matrix,
+                            true
+                        )
+                        if (rotated !== rawBitmap) rawBitmap.recycle()
+                        rotated
+                    } else {
+                        rawBitmap
+                    }
+                    finalBitmap to true
+                }
+            }.getOrNull()
+        }
+    }
+
+    suspend fun extractNativeVectorTextEntries(index: Int): List<Pair<String, NormalizedRect>> =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                return@withContext emptyList()
+            }
+            if (isClosed || index !in 0 until pageCount) return@withContext emptyList()
+            mutex.withLock {
+                if (isClosed || index !in 0 until renderer.pageCount) return@withLock emptyList()
+                runCatching {
+                    renderer.openPage(index).use { page ->
+                        val needsRotate = when (viewOrientation) {
+                            DocumentViewOrientation.AUTO -> false
+                            DocumentViewOrientation.PORTRAIT -> page.width > page.height
+                            DocumentViewOrientation.LANDSCAPE -> page.width < page.height
+                        }
+                        Api35PdfTextHelper.extractTextEntries(page, needsRotate)
+                    }
+                }.getOrDefault(emptyList())
+            }
+        }
+
+    suspend fun extractVectorStreamPageText(index: Int): String = withContext(Dispatchers.IO) {
+        if (isClosed || index < 0 || pdfBytesLoader == null) return@withContext ""
+        val pages = vectorStreamMutex.withLock {
+            if (!vectorStreamLoaded) {
+                vectorStreamLoaded = true
+                cachedVectorStreamPages = runCatching {
+                    pdfBytesLoader.invoke()?.let { PdfTextStreamExtractor.extractAllPagesText(it) }
+                }.getOrNull()
+            }
+            cachedVectorStreamPages
+        } ?: return@withContext ""
+        pages.getOrNull(index).orEmpty()
+    }
+
     suspend fun prefetchAdjacent(currentIndex: Int, targetWidthPx: Int) {
         val safeWidth = PdfRenderQualityPolicy.normalizeRequestedWidth(targetWidthPx)
         val neighbors = listOf(currentIndex + 1, currentIndex - 1, currentIndex + 2)
@@ -210,12 +316,50 @@ class PdfDocumentSession(
     fun close() {
         if (isClosed) return
         isClosed = true
+        pageTextCache.clear()
+        cachedVectorStreamPages = null
         CoroutineScope(Dispatchers.IO).launch {
             mutex.withLock {
                 runCatching { renderer.close() }
                 runCatching { pfd.close() }
             }
         }
+    }
+}
+
+@RequiresApi(35)
+private object Api35PdfTextHelper {
+    fun extractTextEntries(
+        page: PdfRenderer.Page,
+        needsRotate: Boolean
+    ): List<Pair<String, NormalizedRect>> {
+        val pageW = page.width.toFloat().coerceAtLeast(1f)
+        val pageH = page.height.toFloat().coerceAtLeast(1f)
+        val out = mutableListOf<Pair<String, NormalizedRect>>()
+        for (content in page.textContents) {
+            val text = content.text.trim()
+            if (text.isEmpty()) continue
+            val rects = content.bounds
+            if (rects.isEmpty()) continue
+            var minL = Float.MAX_VALUE
+            var minT = Float.MAX_VALUE
+            var maxR = 0f
+            var maxB = 0f
+            for (r in rects) {
+                if (r.left < minL) minL = r.left
+                if (r.top < minT) minT = r.top
+                if (r.right > maxR) maxR = r.right
+                if (r.bottom > maxB) maxB = r.bottom
+            }
+            val norm = NormalizedRect(
+                left = minL / pageW,
+                top = minT / pageH,
+                right = maxR / pageW,
+                bottom = maxB / pageH
+            ).clamped()
+            out.add(text to if (needsRotate) norm.rotateClockwise90() else norm)
+        }
+        return out
     }
 }
 
@@ -336,6 +480,7 @@ class DocumentParser(private val context: Context) {
     ): ParsedDocument {
         val sessionKey = DocumentCacheManager.docKey(doc)
         val savedPage = if (rememberLastPage) cacheManager.loadLastPage(doc) else 0
+        val pdfBytesLoader: () -> ByteArray? = { readBytesBounded(doc) }
         val pfd = runCatching { openParcelFileDescriptor(doc) }.getOrNull()
         if (pfd != null) {
             val directResult = openPdfFromPfd(
@@ -343,7 +488,8 @@ class DocumentParser(private val context: Context) {
                 sessionKey = sessionKey,
                 summary = null,
                 documentOrientation = documentOrientation,
-                initialPage = savedPage
+                initialPage = savedPage,
+                pdfBytesLoader = pdfBytesLoader
             )
             if (directResult !is ParsedDocument.Error || doc.isFilePath) {
                 return directResult
@@ -374,7 +520,14 @@ class DocumentParser(private val context: Context) {
             sessionKey = sessionKey,
             summary = null,
             documentOrientation = documentOrientation,
-            initialPage = savedPage
+            initialPage = savedPage,
+            pdfBytesLoader = {
+                runCatching {
+                    if (localCopy.exists() && localCopy.length() <= 24L * 1024L * 1024L) {
+                        localCopy.readBytes()
+                    } else null
+                }.getOrNull()
+            }
         )
     }
 
@@ -392,7 +545,14 @@ class DocumentParser(private val context: Context) {
             pfd = pfd,
             sessionKey = sessionKey,
             summary = summary,
-            documentOrientation = DocumentViewOrientation.AUTO
+            documentOrientation = DocumentViewOrientation.AUTO,
+            pdfBytesLoader = {
+                runCatching {
+                    if (pdfFile.exists() && pdfFile.length() <= 24L * 1024L * 1024L) {
+                        pdfFile.readBytes()
+                    } else null
+                }.getOrNull()
+            }
         )
     }
 
@@ -401,7 +561,8 @@ class DocumentParser(private val context: Context) {
         sessionKey: String,
         summary: OfficeContentSummary?,
         documentOrientation: DocumentViewOrientation,
-        initialPage: Int = 0
+        initialPage: Int = 0,
+        pdfBytesLoader: (() -> ByteArray?)? = null
     ): ParsedDocument {
         return runCatching {
             val renderer = PdfRenderer(pfd)
@@ -432,7 +593,8 @@ class DocumentParser(private val context: Context) {
                         cacheManager = cacheManager,
                         viewOrientation = documentOrientation,
                         isFirstPageNaturallyLandscape = firstPageInfo.first,
-                        firstPageAspectRatio = firstPageInfo.second
+                        firstPageAspectRatio = firstPageInfo.second,
+                        pdfBytesLoader = pdfBytesLoader
                     ),
                     summary = summary?.copy(unitCount = renderer.pageCount),
                     initialPage = initialPage.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))

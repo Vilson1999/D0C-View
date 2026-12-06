@@ -170,6 +170,8 @@ class ReaderZoomState(
 
     private var multiTouchState by mutableStateOf(false)
     private var dragZoomState by mutableStateOf(false)
+    private var selectionActiveState by mutableStateOf(false)
+    private var selectionDraggingState by mutableStateOf(false)
     private var hasUserInteracted = false
 
     val scale: Float get() = scaleAnim.value
@@ -177,7 +179,10 @@ class ReaderZoomState(
     val zoomPercent: Int get() = (scale * 100f).roundToInt()
     val canZoomIn: Boolean get() = scale < ReaderZoomMath.MAX_SCALE - 0.01f
     val canZoomOut: Boolean get() = scale > ReaderZoomMath.MIN_SCALE + 0.01f
-    val canInnerScroll: Boolean get() = !multiTouchState && !dragZoomState && scale <= 1.02f
+    val isSelectionActive: Boolean get() = selectionActiveState
+    val isSelectionDragging: Boolean get() = selectionDraggingState
+    val canInnerScroll: Boolean get() =
+        !multiTouchState && !dragZoomState && !selectionDraggingState && !selectionActiveState && scale <= 1.02f
 
     fun updateViewportSize(widthPx: Int, heightPx: Int) {
         viewportWidthPx = widthPx.toFloat().coerceAtLeast(0f)
@@ -226,6 +231,18 @@ class ReaderZoomState(
     fun setDragZoomActive(active: Boolean) {
         if (dragZoomState != active) {
             dragZoomState = active
+        }
+    }
+
+    fun setSelectionActive(active: Boolean) {
+        if (selectionActiveState != active) {
+            selectionActiveState = active
+        }
+    }
+
+    fun setSelectionDragging(dragging: Boolean) {
+        if (selectionDraggingState != dragging) {
+            selectionDraggingState = dragging
         }
     }
 
@@ -486,6 +503,7 @@ fun ZoomableReaderViewport(
                                 val upPos = primaryChange?.position ?: downPos
                                 val elapsedMs = upTimeMs - downTimeMs
                                 if (!didTransform && !sawMultiTouch && !isDoubleTapCandidate &&
+                                    !zoomState.isSelectionDragging && !zoomState.isSelectionActive &&
                                     maxMoveDist <= touchSlop &&
                                     elapsedMs <= viewConfiguration.longPressTimeoutMillis
                                 ) {
@@ -494,6 +512,11 @@ fun ZoomableReaderViewport(
                                     lastTapWasClean = true
                                 }
                                 break
+                            }
+
+                            if (zoomState.isSelectionDragging) {
+                                // Yield single-finger moves to active selection handle or long-press drag
+                                continue
                             }
 
                             if (isMultiTouch) {
@@ -605,11 +628,17 @@ fun ZoomableReaderViewport(
             }
             .pointerInput(zoomState) {
                 detectTapGestures(
-                    onTap = { currentOnSingleTap() },
+                    onTap = {
+                        if (!zoomState.isSelectionActive) {
+                            currentOnSingleTap()
+                        }
+                    },
                     onDoubleTap = { tapOffset ->
-                        currentOnUserInteraction()
-                        scope.launch {
-                            zoomState.toggleDoubleTap(tapOffset)
+                        if (!zoomState.isSelectionActive) {
+                            currentOnUserInteraction()
+                            scope.launch {
+                                zoomState.toggleDoubleTap(tapOffset)
+                            }
                         }
                     }
                 )
