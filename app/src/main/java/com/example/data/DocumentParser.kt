@@ -219,9 +219,9 @@ class PdfDocumentSession(
         minWidthPx: Int = 1440
     ): Pair<Bitmap, Boolean>? = withContext(Dispatchers.IO) {
         if (isClosed || index !in 0 until pageCount) return@withContext null
-        val ocrWidth = PdfRenderQualityPolicy.normalizeRequestedWidth(minWidthPx)
+        val ocrWidth = PdfRenderQualityPolicy.normalizeRequestedWidth(minWidthPx).coerceAtMost(1800)
         cacheManager.getMemoryPdfPageBitmap(effectiveCacheKey, index, ocrWidth)?.let { cached ->
-            if (!cached.isRecycled && cached.width >= 1100) {
+            if (!cached.isRecycled && cached.width >= 900) {
                 return@withContext cached to false
             }
         }
@@ -234,12 +234,19 @@ class PdfDocumentSession(
                         DocumentViewOrientation.PORTRAIT -> page.width > page.height
                         DocumentViewOrientation.LANDSCAPE -> page.width < page.height
                     }
-                    val (rawW, rawH) = PdfRenderQualityPolicy.resolveRenderSize(
-                        pageWidth = page.width,
-                        pageHeight = page.height,
-                        requestedDisplayWidthPx = ocrWidth,
-                        needsRotate = needsRotate
-                    )
+                    val postW = (if (needsRotate) page.height else page.width).coerceAtLeast(1)
+                    val postH = (if (needsRotate) page.width else page.height).coerceAtLeast(1)
+                    val maxOcrDim = 1800
+                    val aspect = postH.toFloat() / postW.toFloat()
+                    var targetPostW = maxOf(postW, ocrWidth).coerceAtMost(maxOcrDim)
+                    var targetPostH = (targetPostW * aspect).toInt().coerceAtLeast(1)
+                    if (targetPostH > maxOcrDim) {
+                        targetPostH = maxOcrDim
+                        targetPostW = (maxOcrDim / aspect).toInt().coerceAtLeast(1)
+                    }
+                    val rawW = if (needsRotate) targetPostH else targetPostW
+                    val rawH = if (needsRotate) targetPostW else targetPostH
+
                     val rawBitmap = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888)
                     rawBitmap.eraseColor(Color.WHITE)
                     page.render(rawBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

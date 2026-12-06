@@ -298,6 +298,17 @@
             android:exported="false"
             android:stopWithTask="false" />
 
+        <!-- Strictly offline: remove DataTransport telemetry uploaders that query ConnectivityManager -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:node="remove" />
+
     </application>
 
 </manifest>

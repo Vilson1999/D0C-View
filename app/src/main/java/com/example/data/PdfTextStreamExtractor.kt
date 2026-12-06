@@ -55,16 +55,21 @@ object PdfTextStreamExtractor {
                 val streamKeywordIdx = findStreamKeyword(bodyStart, bodyEnd)
                 if (streamKeywordIdx >= 0) {
                     val dictText = latin.substring(bodyStart, streamKeywordIdx)
-                    val dataStart = skipStreamLineBreak(streamKeywordIdx + 6)
-                    val endStreamIdx = latin.indexOf("endstream", startIndex = dataStart)
-                    val rawEnd = if (endStreamIdx in dataStart..bodyEnd) endStreamIdx else bodyEnd
-                    val trimmedEnd = trimTrailingLineBreak(dataStart, rawEnd)
-                    val streamBytes = if (trimmedEnd > dataStart) {
-                        bytes.copyOfRange(dataStart, trimmedEnd)
+                    val isImageStream = dictText.contains("/Subtype") && dictText.contains("/Image")
+                    if (isImageStream) {
+                        objects[objNum] = RawPdfObject(dictText, null)
                     } else {
-                        ByteArray(0)
+                        val dataStart = skipStreamLineBreak(streamKeywordIdx + 6)
+                        val endStreamIdx = latin.indexOf("endstream", startIndex = dataStart)
+                        val rawEnd = if (endStreamIdx in dataStart..bodyEnd) endStreamIdx else bodyEnd
+                        val trimmedEnd = trimTrailingLineBreak(dataStart, rawEnd)
+                        val streamBytes = if (trimmedEnd > dataStart) {
+                            bytes.copyOfRange(dataStart, trimmedEnd)
+                        } else {
+                            ByteArray(0)
+                        }
+                        objects[objNum] = RawPdfObject(dictText, streamBytes)
                     }
-                    objects[objNum] = RawPdfObject(dictText, streamBytes)
                 } else {
                     objects[objNum] = RawPdfObject(latin.substring(bodyStart, bodyEnd), null)
                 }

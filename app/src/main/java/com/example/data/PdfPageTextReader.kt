@@ -21,9 +21,18 @@ import kotlin.coroutines.resume
  */
 object PdfPageTextReader {
 
+    private const val MAX_OCR_BITMAP_WIDTH_PX = 1600
     private val recognizerMutex = Mutex()
-    private val recognizer by lazy {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    @Volatile
+    private var cachedRecognizer: com.google.mlkit.vision.text.TextRecognizer? = null
+
+    private fun getOrCreateRecognizer(): com.google.mlkit.vision.text.TextRecognizer? {
+        cachedRecognizer?.let { return it }
+        return runCatching {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also {
+                cachedRecognizer = it
+            }
+        }.getOrNull()
     }
 
     suspend fun readPageText(
@@ -33,21 +42,27 @@ object PdfPageTextReader {
     ): PageTextResult = withContext(Dispatchers.Default) {
         session.peekCachedPageText(pageIndex)?.let { return@withContext it }
 
-        val vectorEntries = session.extractNativeVectorTextEntries(pageIndex)
+        val vectorEntries = runCatching {
+            session.extractNativeVectorTextEntries(pageIndex)
+        }.getOrDefault(emptyList())
+
         val vectorStreamText = if (vectorEntries.isEmpty()) {
-            session.extractVectorStreamPageText(pageIndex)
+            runCatching { session.extractVectorStreamPageText(pageIndex) }.getOrDefault("")
         } else {
             ""
         }
 
+        val clampedOcrWidth = minOcrBitmapWidthPx.coerceIn(720, MAX_OCR_BITMAP_WIDTH_PX)
         val bitmapPair = withContext(Dispatchers.IO) {
-            session.renderBitmapForTextRecognition(pageIndex, minWidthPx = minOcrBitmapWidthPx)
+            runCatching {
+                session.renderBitmapForTextRecognition(pageIndex, minWidthPx = clampedOcrWidth)
+            }.getOrNull()
         }
 
         val ocrRawBoxes = if (bitmapPair != null) {
             val (bmp, shouldRecycle) = bitmapPair
             try {
-                recognizeBitmapWordBoxes(bmp)
+                runCatching { recognizeBitmapWordBoxes(bmp) }.getOrDefault(emptyList())
             } finally {
                 if (shouldRecycle && !bmp.isRecycled) {
                     bmp.recycle()
@@ -135,7 +150,9 @@ object PdfPageTextReader {
         val width = bitmap.width.toFloat()
         val height = bitmap.height.toFloat()
         val visionText = recognizerMutex.withLock {
-            runTextRecognitionTask(InputImage.fromBitmap(bitmap, 0))
+            val recognizer = getOrCreateRecognizer() ?: return@withLock null
+            val inputImage = runCatching { InputImage.fromBitmap(bitmap, 0) }.getOrNull() ?: return@withLock null
+            runTextRecognitionTask(recognizer, inputImage)
         } ?: return emptyList()
 
         val boxes = mutableListOf<Pair<String, NormalizedRect>>()
@@ -174,17 +191,24 @@ object PdfPageTextReader {
         return boxes
     }
 
-    private suspend fun runTextRecognitionTask(inputImage: InputImage): Text? =
+    private suspend fun runTextRecognitionTask(
+        recognizer: com.google.mlkit.vision.text.TextRecognizer,
+        inputImage: InputImage
+    ): Text? =
         suspendCancellableCoroutine { cont ->
-            recognizer.process(inputImage)
-                .addOnSuccessListener { result ->
-                    if (cont.isActive) cont.resume(result)
-                }
-                .addOnFailureListener {
-                    if (cont.isActive) cont.resume(null)
-                }
-                .addOnCanceledListener {
-                    if (cont.isActive) cont.resume(null)
-                }
+            try {
+                recognizer.process(inputImage)
+                    .addOnSuccessListener { result ->
+                        if (cont.isActive) cont.resume(result)
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                    .addOnCanceledListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(null)
+            }
         }
 }

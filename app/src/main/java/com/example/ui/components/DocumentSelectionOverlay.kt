@@ -325,17 +325,22 @@ fun PdfPageTextSelectionLayer(
                         if (currentResult == null) {
                             isScanning = true
                             val job = scope.launch {
-                                val loaded = PdfPageTextReader.readPageText(session, pageIndex)
-                                pageText = loaded
-                                isScanning = false
-                                if (loaded.tokens.isEmpty()) {
-                                    onFeedbackMessage(noTextMsg)
-                                } else {
-                                    val nearest = SpatialTextSelectionMath.findNearestTokenIndex(loaded.tokens, nx, ny)
-                                    if (nearest >= 0) {
-                                        selStart = nearest
-                                        selEnd = nearest
+                                try {
+                                    val loaded = PdfPageTextReader.readPageText(session, pageIndex)
+                                    pageText = loaded
+                                    if (loaded.tokens.isEmpty()) {
+                                        onFeedbackMessage(noTextMsg)
+                                    } else {
+                                        val nearest = SpatialTextSelectionMath.findNearestTokenIndex(loaded.tokens, nx, ny)
+                                        if (nearest >= 0) {
+                                            selStart = nearest
+                                            selEnd = nearest
+                                        }
                                     }
+                                } catch (_: Throwable) {
+                                    onFeedbackMessage(noTextMsg)
+                                } finally {
+                                    isScanning = false
                                 }
                             }
                             // Consume remaining drag/up of this long press while scanning

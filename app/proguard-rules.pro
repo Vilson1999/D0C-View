@@ -22,3 +22,20 @@
 -repackageclasses 'o'
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Preserve ComponentRegistrar constructors/methods used via reflection by ML Kit ComponentDiscovery
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    <init>();
+    *;
+}
+
+# Preserve bundled ML Kit Text Recognition & VisionKit OCR JNI/reflection entry points
+-keep class com.google.mlkit.vision.text.bundled.common.BundledTextRecognizerCreator { *; }
+-keep class com.google.android.gms.dynamite.descriptors.com.google.mlkit.** { *; }
+-keep class com.google.android.libraries.vision.visionkit.pipeline.** { *; }
+-keep @com.google.android.apps.common.proguard.UsedBy* class * { *; }
+-keepclassmembers class * {
+    @com.google.android.apps.common.proguard.UsedBy* *;
+}
+-dontwarn com.google.android.datatransport.**
+-dontwarn com.google.mlkit.**
