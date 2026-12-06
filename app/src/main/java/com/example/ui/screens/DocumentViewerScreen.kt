@@ -85,7 +85,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -96,8 +95,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -112,7 +109,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DocumentActionsHelper
 import com.example.data.DocumentParser
-import com.example.data.DocumentTextExtractor
 import com.example.data.OfficePageLayout
 import com.example.data.ParsedDocument
 import com.example.data.PdfDocumentSession
@@ -127,22 +123,15 @@ import com.example.model.ScreenOrientationPolicy
 import com.example.ui.components.AppIcons
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.DocumentActionDropdownMenu
-import com.example.ui.components.DocumentClipboardHelper
-import com.example.ui.components.DocumentHitTargetRegistry
 import com.example.ui.components.DocumentInfoSheet
-import com.example.ui.components.DocumentLongPressContext
-import com.example.ui.components.DocumentLongPressContextMenu
-import com.example.ui.components.DocumentTextSelectionDialog
 import com.example.ui.components.OfficeOriginalExcelContent
 import com.example.ui.components.OfficeOriginalSlideCard
 import com.example.ui.components.OfficeOriginalWordPaperCard
 import com.example.ui.components.ReaderZoomMath
 import com.example.ui.components.ReaderZoomState
 import com.example.ui.components.RenameDocumentDialog
-import com.example.ui.components.TextSelectionScope
 import com.example.ui.components.TopBarActionButton
 import com.example.ui.components.ZoomableReaderViewport
-import com.example.ui.components.documentSelectableTarget
 import com.example.ui.components.rememberReaderZoomState
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppMotionPolicy
@@ -154,7 +143,6 @@ import com.example.ui.theme.SyncSystemBarsAppearance
 import com.example.ui.theme.SystemBarContrastPolicy
 import kotlin.math.absoluteValue
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -276,34 +264,13 @@ fun DocumentViewerScreen(
         }
     )
 
-    val hitTargetRegistry = remember(currentDoc.id, parseKey) { DocumentHitTargetRegistry() }
-    var showLongPressMenu by remember(document.id) { mutableStateOf(false) }
-    var longPressMenuContext by remember(document.id) { mutableStateOf<DocumentLongPressContext?>(null) }
-    var selectionDialogState by remember(document.id) { mutableStateOf<Pair<TextSelectionScope, Boolean>?>(null) }
-    var fullDocumentTextCache by remember(parseKey) { mutableStateOf<String?>(null) }
-    var isLoadingFullDocumentText by remember(parseKey) { mutableStateOf(false) }
-    var feedbackBannerMessage by remember { mutableStateOf<String?>(null) }
-    var longPressExtractJob by remember(document.id) { mutableStateOf<Job?>(null) }
-
-    LaunchedEffect(feedbackBannerMessage) {
-        if (feedbackBannerMessage != null) {
-            delay(2000L)
-            feedbackBannerMessage = null
-        }
-    }
-
     LaunchedEffect(settings.autoHideReaderUi) {
         if (!settings.autoHideReaderUi) {
             isReaderUiVisible = true
         }
     }
 
-    val hasOpenOverlay = menuExpanded ||
-        showRenameDialog ||
-        showDeleteDialog ||
-        showInfoSheet ||
-        showLongPressMenu ||
-        selectionDialogState != null
+    val hasOpenOverlay = menuExpanded || showRenameDialog || showDeleteDialog || showInfoSheet
     LaunchedEffect(
         isReaderUiVisible,
         settings.autoHideReaderUi,
@@ -315,122 +282,6 @@ fun DocumentViewerScreen(
         if (settings.autoHideReaderUi && isReaderUiVisible && loaded && !hasOpenOverlay) {
             delay(3000L)
             isReaderUiVisible = false
-        }
-    }
-
-    suspend fun resolveFullDocumentText(): String {
-        fullDocumentTextCache?.let { return it }
-        val doc = parsedDoc ?: return ""
-        isLoadingFullDocumentText = true
-        val extracted = try {
-            when (doc) {
-                is ParsedDocument.Word -> DocumentTextExtractor.extractWordDocumentText(doc.pages)
-                is ParsedDocument.Slides -> DocumentTextExtractor.extractSlidesDocumentText(
-                    doc.slides,
-                    includeNotes = settings.showPptSpeakerNotes
-                )
-                is ParsedDocument.Spreadsheet -> DocumentTextExtractor.extractWorkbookText(doc.workbook)
-                is ParsedDocument.PlainText -> doc.fullText
-                is ParsedDocument.Pdf -> doc.session.extractAllText()
-                is ParsedDocument.Error -> ""
-            }
-        } finally {
-            isLoadingFullDocumentText = false
-        }
-        fullDocumentTextCache = extracted
-        return extracted
-    }
-
-    val handleDocumentLongPress: (Offset, Int) -> Unit = { windowOffset, unitIndex ->
-        val doc = parsedDoc
-        if (doc != null && doc !is ParsedDocument.Error) {
-            uiInteractionNonce++
-            longPressExtractJob?.cancel()
-            val hitTarget = hitTargetRegistry.findTargetAt(windowOffset)
-            when (doc) {
-                is ParsedDocument.Word -> {
-                    val safeIdx = unitIndex.coerceIn(0, doc.pages.lastIndex.coerceAtLeast(0))
-                    val pageText = doc.pages.getOrNull(safeIdx)
-                        ?.let { DocumentTextExtractor.extractWordPageText(it) }
-                        .orEmpty()
-                    longPressMenuContext = DocumentLongPressContext(
-                        pressWindowOffset = windowOffset,
-                        formatBadge = "DOCX",
-                        unitLabel = "Page ${safeIdx + 1}",
-                        hitTargetLabel = hitTarget?.label,
-                        hitTargetText = hitTarget?.text,
-                        pageText = pageText,
-                        pageIndex = safeIdx
-                    )
-                    showLongPressMenu = true
-                }
-                is ParsedDocument.Slides -> {
-                    val safeIdx = unitIndex.coerceIn(0, doc.slides.lastIndex.coerceAtLeast(0))
-                    val slideText = doc.slides.getOrNull(safeIdx)
-                        ?.let { DocumentTextExtractor.extractSlideText(it, settings.showPptSpeakerNotes) }
-                        .orEmpty()
-                    longPressMenuContext = DocumentLongPressContext(
-                        pressWindowOffset = windowOffset,
-                        formatBadge = "PPT",
-                        unitLabel = "Slide ${safeIdx + 1}",
-                        hitTargetLabel = hitTarget?.label,
-                        hitTargetText = hitTarget?.text,
-                        pageText = slideText,
-                        pageIndex = safeIdx
-                    )
-                    showLongPressMenu = true
-                }
-                is ParsedDocument.Spreadsheet -> {
-                    val safeIdx = unitIndex.coerceIn(0, doc.workbook.sheets.lastIndex.coerceAtLeast(0))
-                    val sheet = doc.workbook.sheets.getOrNull(safeIdx)
-                    val sheetText = sheet?.let { DocumentTextExtractor.extractSheetText(it) }.orEmpty()
-                    longPressMenuContext = DocumentLongPressContext(
-                        pressWindowOffset = windowOffset,
-                        formatBadge = "XLSX",
-                        unitLabel = sheet?.name?.takeIf { it.isNotBlank() }?.take(18) ?: "Sheet ${safeIdx + 1}",
-                        hitTargetLabel = hitTarget?.label,
-                        hitTargetText = hitTarget?.text,
-                        pageText = sheetText,
-                        pageIndex = safeIdx
-                    )
-                    showLongPressMenu = true
-                }
-                is ParsedDocument.PlainText -> {
-                    val safeIdx = unitIndex.coerceIn(0, doc.pages.lastIndex.coerceAtLeast(0))
-                    val pageText = doc.pages.getOrNull(safeIdx)?.joinToString("\n").orEmpty()
-                    longPressMenuContext = DocumentLongPressContext(
-                        pressWindowOffset = windowOffset,
-                        formatBadge = "TEXT",
-                        unitLabel = "Page ${safeIdx + 1}",
-                        hitTargetLabel = hitTarget?.label,
-                        hitTargetText = hitTarget?.text,
-                        pageText = pageText,
-                        pageIndex = safeIdx
-                    )
-                    showLongPressMenu = true
-                }
-                is ParsedDocument.Pdf -> {
-                    val safeIdx = unitIndex.coerceIn(0, (doc.session.pageCount - 1).coerceAtLeast(0))
-                    val badge = if (currentDoc.type == DocType.PDF) "PDF" else "$originalFormatShortLabel (PDF)"
-                    longPressMenuContext = DocumentLongPressContext(
-                        pressWindowOffset = windowOffset,
-                        formatBadge = badge,
-                        unitLabel = "Page ${safeIdx + 1}",
-                        pageText = "",
-                        isLoadingPageText = true,
-                        pageIndex = safeIdx
-                    )
-                    showLongPressMenu = true
-                    longPressExtractJob = scope.launch {
-                        val extractedPage = doc.session.extractPageText(safeIdx)
-                        longPressMenuContext = longPressMenuContext?.copy(
-                            pageText = extractedPage,
-                            isLoadingPageText = false
-                        )
-                    }
-                }
-                is ParsedDocument.Error -> Unit
-            }
         }
     }
 
@@ -623,8 +474,7 @@ fun DocumentViewerScreen(
                         bottomClearance = navBarReserve,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
-                        onToggleUi = toggleReaderUi,
-                        onLongPress = handleDocumentLongPress
+                        onToggleUi = toggleReaderUi
                     )
                     is ParsedDocument.Word -> PagedOrContinuousViewer(
                         items = doc.pages,
@@ -639,7 +489,6 @@ fun DocumentViewerScreen(
                         onToggleUi = toggleReaderUi,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
-                        onLongPress = handleDocumentLongPress,
                         keySelector = { it.pageNumber },
                         singleItemContent = { page ->
                             Box(
@@ -665,8 +514,7 @@ fun DocumentViewerScreen(
                                     fontSizeSp = settings.docxFontSizeSp,
                                     lineSpacingMult = settings.docxLineSpacing,
                                     justifyBodyText = settings.docxJustifyText,
-                                    darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme,
-                                    hitTargetRegistry = hitTargetRegistry
+                                    darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme
                                 )
                             }
                         },
@@ -677,8 +525,7 @@ fun DocumentViewerScreen(
                                 fontSizeSp = settings.docxFontSizeSp,
                                 lineSpacingMult = settings.docxLineSpacing,
                                 justifyBodyText = settings.docxJustifyText,
-                                darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme,
-                                hitTargetRegistry = hitTargetRegistry
+                                darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme
                             )
                         }
                     )
@@ -695,7 +542,6 @@ fun DocumentViewerScreen(
                         onToggleUi = toggleReaderUi,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
-                        onLongPress = handleDocumentLongPress,
                         keySelector = { it.slideNumber },
                         singleItemContent = { slide ->
                             Box(
@@ -722,8 +568,7 @@ fun DocumentViewerScreen(
                                     accentColor = currentDoc.type.pillColor,
                                     showNotes = settings.showPptSpeakerNotes,
                                     baseFontSizeSp = settings.pptFontSizeSp,
-                                    showSlideNumbers = settings.pptShowSlideNumbers,
-                                    hitTargetRegistry = hitTargetRegistry
+                                    showSlideNumbers = settings.pptShowSlideNumbers
                                 )
                             }
                         },
@@ -735,8 +580,7 @@ fun DocumentViewerScreen(
                                 accentColor = currentDoc.type.pillColor,
                                 showNotes = settings.showPptSpeakerNotes,
                                 baseFontSizeSp = settings.pptFontSizeSp,
-                                showSlideNumbers = settings.pptShowSlideNumbers,
-                                hitTargetRegistry = hitTargetRegistry
+                                showSlideNumbers = settings.pptShowSlideNumbers
                             )
                         }
                     )
@@ -755,9 +599,7 @@ fun DocumentViewerScreen(
                         pillContentColor = pagePillContentColor,
                         wrapCellText = settings.xlsxWrapCellText,
                         highlightHeaderRow = settings.xlsxHighlightHeaderRow,
-                        alternateRowShading = settings.xlsxAlternateRowShading,
-                        hitTargetRegistry = hitTargetRegistry,
-                        onLongPress = handleDocumentLongPress
+                        alternateRowShading = settings.xlsxAlternateRowShading
                     )
                     is ParsedDocument.PlainText -> PlainTextViewerContent(
                         fullText = doc.fullText,
@@ -778,9 +620,7 @@ fun DocumentViewerScreen(
                         bottomClearance = navBarReserve,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
-                        onToggleUi = toggleReaderUi,
-                        hitTargetRegistry = hitTargetRegistry,
-                        onLongPress = handleDocumentLongPress
+                        onToggleUi = toggleReaderUi
                     )
                 }
             }
@@ -1030,125 +870,6 @@ fun DocumentViewerScreen(
                 }
             }
             NavigationBarSideBackdrop(color = bottomBarColor)
-
-            val pageModeToggleLabel = if (pageViewMode == PageViewMode.CONTINUOUS) {
-                "Single page view"
-            } else {
-                "Continuous view"
-            }
-            DocumentLongPressContextMenu(
-                visible = showLongPressMenu,
-                menuContext = longPressMenuContext,
-                accentColor = viewerAccentColor,
-                pageViewToggleLabel = pageModeToggleLabel,
-                formatToggleLabel = toggleFormatMenuLabel,
-                onDismiss = {
-                    showLongPressMenu = false
-                    uiInteractionNonce++
-                },
-                onCopyPrimary = {
-                    val ctx = longPressMenuContext
-                    val textToCopy = ctx?.hitTargetText?.takeIf { it.isNotBlank() } ?: ctx?.pageText.orEmpty()
-                    showLongPressMenu = false
-                    if (DocumentClipboardHelper.copyText(context, currentDoc.name, textToCopy)) {
-                        feedbackBannerMessage = context.getString(R.string.copied_to_clipboard)
-                    } else {
-                        feedbackBannerMessage = context.getString(R.string.no_selectable_text)
-                    }
-                    uiInteractionNonce++
-                },
-                onCopyPage = {
-                    val pageText = longPressMenuContext?.pageText.orEmpty()
-                    showLongPressMenu = false
-                    if (DocumentClipboardHelper.copyText(context, currentDoc.name, pageText)) {
-                        feedbackBannerMessage = context.getString(R.string.copied_to_clipboard)
-                    } else {
-                        feedbackBannerMessage = context.getString(R.string.no_selectable_text)
-                    }
-                    uiInteractionNonce++
-                },
-                onSelectText = {
-                    showLongPressMenu = false
-                    selectionDialogState = TextSelectionScope.CURRENT_PAGE to false
-                    uiInteractionNonce++
-                },
-                onSelectAll = {
-                    showLongPressMenu = false
-                    selectionDialogState = TextSelectionScope.FULL_DOCUMENT to true
-                    uiInteractionNonce++
-                },
-                onCopyAll = {
-                    showLongPressMenu = false
-                    uiInteractionNonce++
-                    scope.launch {
-                        val allText = resolveFullDocumentText()
-                        if (DocumentClipboardHelper.copyText(context, currentDoc.name, allText)) {
-                            feedbackBannerMessage = context.getString(R.string.copied_to_clipboard)
-                        } else {
-                            feedbackBannerMessage = context.getString(R.string.no_selectable_text)
-                        }
-                    }
-                },
-                onShareText = {
-                    val ctx = longPressMenuContext
-                    val textToShare = ctx?.hitTargetText?.takeIf { it.isNotBlank() } ?: ctx?.pageText.orEmpty()
-                    showLongPressMenu = false
-                    DocumentClipboardHelper.shareText(context, currentDoc.name, textToShare)
-                    uiInteractionNonce++
-                },
-                onTogglePageViewMode = {
-                    showLongPressMenu = false
-                    val nextMode = if (pageViewMode == PageViewMode.CONTINUOUS) {
-                        PageViewMode.SINGLE_PAGE
-                    } else {
-                        PageViewMode.CONTINUOUS
-                    }
-                    pageViewMode = nextMode
-                    onSavePageViewMode(currentDoc.type, nextMode)
-                    uiInteractionNonce++
-                },
-                onToggleFormat = onToggleRenderFormat?.let { toggle ->
-                    {
-                        showLongPressMenu = false
-                        toggle()
-                    }
-                }
-            )
-
-            AnimatedVisibility(
-                visible = feedbackBannerMessage != null,
-                enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it / 2 }),
-                exit = fadeOut(tween(150)) + slideOutVertically(targetOffsetY = { it / 2 }),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 64.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.testTag("viewer_copy_feedback_pill")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.check(),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = feedbackBannerMessage.orEmpty(),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.inverseOnSurface
-                        )
-                    }
-                }
-            }
         }
     }
 
@@ -1190,39 +911,6 @@ fun DocumentViewerScreen(
             }
         )
     }
-
-    val activeSelectionDialog = selectionDialogState
-    if (activeSelectionDialog != null) {
-        val (initialScope, selectAllOnStart) = activeSelectionDialog
-        DocumentTextSelectionDialog(
-            docTitle = currentDoc.name,
-            pageText = longPressMenuContext?.pageText.orEmpty(),
-            fullDocumentText = fullDocumentTextCache,
-            isLoadingFullText = isLoadingFullDocumentText,
-            initialScope = initialScope,
-            selectAllOnStart = selectAllOnStart,
-            useMonospace = currentDoc.type == DocType.TEXT && settings.textMonospace,
-            onRequestFullText = {
-                scope.launch { resolveFullDocumentText() }
-            },
-            onCopy = { copied ->
-                if (DocumentClipboardHelper.copyText(context, currentDoc.name, copied)) {
-                    feedbackBannerMessage = context.getString(R.string.copied_to_clipboard)
-                }
-                selectionDialogState = null
-                uiInteractionNonce++
-            },
-            onShare = { shared ->
-                selectionDialogState = null
-                DocumentClipboardHelper.shareText(context, currentDoc.name, shared)
-                uiInteractionNonce++
-            },
-            onDismiss = {
-                selectionDialogState = null
-                uiInteractionNonce++
-            }
-        )
-    }
 }
 
 @Composable
@@ -1239,7 +927,6 @@ private fun <T> PagedOrContinuousViewer(
     onToggleUi: () -> Unit,
     zoomState: ReaderZoomState? = null,
     onZoomInteraction: () -> Unit = {},
-    onLongPress: ((Offset, Int) -> Unit)? = null,
     initialPageIndex: Int = 0,
     onCurrentPageChanged: (Int) -> Unit = {},
     keySelector: (T) -> Any,
@@ -1318,8 +1005,7 @@ private fun <T> PagedOrContinuousViewer(
                     ZoomableReaderViewport(
                         zoomState = zoomState,
                         onSingleTap = onToggleUi,
-                        onUserInteraction = onZoomInteraction,
-                        onLongPress = onLongPress?.let { cb -> { offset -> cb(offset, pagerState.currentPage) } }
+                        onUserInteraction = onZoomInteraction
                     ) {
                         pagerContent()
                     }
@@ -1373,7 +1059,6 @@ private fun <T> PagedOrContinuousViewer(
             LaunchedEffect(listState.firstVisibleItemIndex) {
                 onCurrentPageChanged(listState.firstVisibleItemIndex)
             }
-            var listCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             val listContent: @Composable () -> Unit = {
                 LazyColumn(
                     state = listState,
@@ -1381,8 +1066,7 @@ private fun <T> PagedOrContinuousViewer(
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .clipToBounds()
-                        .onGloballyPositioned { listCoords = it },
+                        .clipToBounds(),
                     contentPadding = PaddingValues(
                         start = 14.dp,
                         end = 14.dp,
@@ -1403,17 +1087,6 @@ private fun <T> PagedOrContinuousViewer(
                         zoomState = zoomState,
                         onSingleTap = onToggleUi,
                         onUserInteraction = onZoomInteraction,
-                        onLongPress = onLongPress?.let { cb ->
-                            { offset ->
-                                val localY = listCoords?.let {
-                                    if (it.isAttached) it.windowToLocal(offset).y else null
-                                }
-                                val targetIdx = listState.layoutInfo.visibleItemsInfo
-                                    .firstOrNull { localY != null && localY >= it.offset && localY <= (it.offset + it.size) }
-                                    ?.index ?: listState.firstVisibleItemIndex
-                                cb(offset, targetIdx)
-                            }
-                        },
                         onVerticalOverflowPan = { overflowY ->
                             val safeScale = zoomState.scale.coerceAtLeast(1f)
                             val consumedChildDelta = listState.dispatchRawDelta(-overflowY / safeScale)
@@ -1484,8 +1157,7 @@ private fun PdfViewerContent(
     bottomClearance: Dp,
     zoomState: ReaderZoomState,
     onZoomInteraction: () -> Unit,
-    onToggleUi: () -> Unit,
-    onLongPress: ((Offset, Int) -> Unit)? = null
+    onToggleUi: () -> Unit
 ) {
     val pageIndices = remember(session) { (0 until session.pageCount).toList() }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1508,7 +1180,6 @@ private fun PdfViewerContent(
             onToggleUi = onToggleUi,
             zoomState = zoomState,
             onZoomInteraction = onZoomInteraction,
-            onLongPress = onLongPress,
             initialPageIndex = initialPageIndex,
             onCurrentPageChanged = onPageChanged,
             keySelector = { it },
@@ -1679,9 +1350,7 @@ private fun PlainTextViewerContent(
     bottomClearance: Dp,
     zoomState: ReaderZoomState,
     onZoomInteraction: () -> Unit,
-    onToggleUi: () -> Unit,
-    hitTargetRegistry: DocumentHitTargetRegistry? = null,
-    onLongPress: ((Offset, Int) -> Unit)? = null
+    onToggleUi: () -> Unit
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
     val safeLinesPerPage = linesPerPage.coerceIn(20, 80)
@@ -1717,7 +1386,6 @@ private fun PlainTextViewerContent(
                 onToggleUi = onToggleUi,
                 zoomState = zoomState,
                 onZoomInteraction = onZoomInteraction,
-                onLongPress = onLongPress,
                 keySelector = { it.first },
                 singleItemContent = { (pageIdx, pageLines) ->
                     val lineOffset = pageIdx * safeLinesPerPage
@@ -1762,8 +1430,7 @@ private fun PlainTextViewerContent(
                                         useMonospace = useMonospace,
                                         fontSizeSp = fontSizeSp,
                                         tabSize = tabSize,
-                                        lineSpacingMult = lineSpacingMult,
-                                        hitTargetRegistry = hitTargetRegistry
+                                        lineSpacingMult = lineSpacingMult
                                     )
                                 }
                             }
@@ -1775,7 +1442,6 @@ private fun PlainTextViewerContent(
         } else {
             val allLines = remember(fullText) { fullText.lines() }
             val listState = rememberLazyListState()
-            var listCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             val currentPage by remember { derivedStateOf { (listState.firstVisibleItemIndex / safeLinesPerPage) + 1 } }
             Box(
                 modifier = Modifier
@@ -1787,18 +1453,6 @@ private fun PlainTextViewerContent(
                     zoomState = zoomState,
                     onSingleTap = onToggleUi,
                     onUserInteraction = onZoomInteraction,
-                    onLongPress = onLongPress?.let { cb ->
-                        { offset ->
-                            val localY = listCoords?.let {
-                                if (it.isAttached) it.windowToLocal(offset).y else null
-                            }
-                            val lineIdx = listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { localY != null && localY >= it.offset && localY <= (it.offset + it.size) }
-                                ?.index ?: listState.firstVisibleItemIndex
-                            val pageIdx = (lineIdx / safeLinesPerPage).coerceIn(0, pages.lastIndex.coerceAtLeast(0))
-                            cb(offset, pageIdx)
-                        }
-                    },
                     onVerticalOverflowPan = { overflowY ->
                         val safeScale = zoomState.scale.coerceAtLeast(1f)
                         val consumedChildDelta = listState.dispatchRawDelta(-overflowY / safeScale)
@@ -1817,9 +1471,7 @@ private fun PlainTextViewerContent(
                     LazyColumn(
                         state = listState,
                         userScrollEnabled = zoomState.canInnerScroll,
-                        modifier = wrapModifier
-                            .background(MaterialTheme.colorScheme.surface)
-                            .onGloballyPositioned { listCoords = it },
+                        modifier = wrapModifier.background(MaterialTheme.colorScheme.surface),
                         contentPadding = PaddingValues(
                             start = padLeft,
                             end = padRight,
@@ -1837,8 +1489,7 @@ private fun PlainTextViewerContent(
                                 useMonospace = useMonospace,
                                 fontSizeSp = fontSizeSp,
                                 tabSize = tabSize,
-                                lineSpacingMult = lineSpacingMult,
-                                hitTargetRegistry = hitTargetRegistry
+                                lineSpacingMult = lineSpacingMult
                             )
                         }
                     }
@@ -1896,20 +1547,13 @@ private fun PlainTextLine(
     useMonospace: Boolean,
     fontSizeSp: Float,
     tabSize: Int = 4,
-    lineSpacingMult: Float = 1.45f,
-    hitTargetRegistry: DocumentHitTargetRegistry? = null
+    lineSpacingMult: Float = 1.45f
 ) {
     val displayLine = remember(line, tabSize) {
         if ('\t' in line) line.replace("\t", " ".repeat(tabSize.coerceIn(2, 8))) else line
     }
     Row(
-        modifier = (if (wordWrap) Modifier.fillMaxWidth() else Modifier)
-            .documentSelectableTarget(
-                registry = hitTargetRegistry,
-                key = "text_line_$lineNumber",
-                label = "Line",
-                text = displayLine
-            ),
+        modifier = if (wordWrap) Modifier.fillMaxWidth() else Modifier,
         verticalAlignment = Alignment.Top
     ) {
         if (showLineNumber) {

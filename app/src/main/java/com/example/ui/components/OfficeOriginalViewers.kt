@@ -86,7 +86,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DocAlignment
-import com.example.data.DocumentTextExtractor
 import com.example.data.ExcelWorkbook
 import com.example.data.OfficeChart
 import com.example.data.OfficeChartType
@@ -134,8 +133,7 @@ fun OfficeOriginalWordPaperCard(
     fontSizeSp: Float,
     lineSpacingMult: Float = 1.4f,
     justifyBodyText: Boolean = false,
-    darkPaper: Boolean = false,
-    hitTargetRegistry: DocumentHitTargetRegistry? = null
+    darkPaper: Boolean = false
 ) {
     val padLeft = (layout.marginLeftPt * 0.36f).coerceIn(12f, 36f).dp
     val padRight = (layout.marginRightPt * 0.36f).coerceIn(12f, 36f).dp
@@ -186,7 +184,7 @@ fun OfficeOriginalWordPaperCard(
             }
             HorizontalDivider(color = dividerColor)
 
-            page.blocks.forEachIndexed { idx, block ->
+            page.blocks.forEach { block ->
                 WordRichBlockContent(
                     block = block,
                     baseFontSizeSp = fontSizeSp,
@@ -195,9 +193,7 @@ fun OfficeOriginalWordPaperCard(
                     borderColor = paperBorderColor,
                     lineSpacingOverride = lineSpacingMult,
                     justifyBodyText = justifyBodyText,
-                    darkPaper = darkPaper,
-                    hitTargetRegistry = hitTargetRegistry,
-                    targetKey = "word_${page.pageNumber}_$idx"
+                    darkPaper = darkPaper
                 )
             }
         }
@@ -213,8 +209,7 @@ fun OfficeOriginalSlideCard(
     accentColor: Color,
     showNotes: Boolean = true,
     baseFontSizeSp: Float = 15f,
-    showSlideNumbers: Boolean = true,
-    hitTargetRegistry: DocumentHitTargetRegistry? = null
+    showSlideNumbers: Boolean = true
 ) {
     val slideBg = slide.backgroundRgb?.let(::rgbIntToColor) ?: Color.White
     val isDarkBg = slide.backgroundRgb?.let(::isDarkRgb) ?: false
@@ -279,9 +274,7 @@ fun OfficeOriginalSlideCard(
                                 baseFontSizeSp = baseFontSizeSp,
                                 defaultInkColor = primaryInk,
                                 accentColor = accentColor,
-                                borderColor = if (isDarkBg) Color(0xFF475569) else PaperBorder,
-                                hitTargetRegistry = hitTargetRegistry,
-                                targetKey = "slide_${slide.slideNumber}_$idx"
+                                borderColor = if (isDarkBg) Color(0xFF475569) else PaperBorder
                             )
                             if (idx == 0 && slide.blocks.size > 1) {
                                 HorizontalDivider(color = if (isDarkBg) Color(0xFF334155) else Color(0xFFE2E8F0))
@@ -294,27 +287,14 @@ fun OfficeOriginalSlideCard(
                                 fontSize = (baseFontSizeSp + 6f).sp,
                                 lineHeight = ((baseFontSizeSp + 6f) * 1.25f).sp
                             ),
-                            color = primaryInk,
-                            modifier = Modifier.documentSelectableTarget(
-                                registry = hitTargetRegistry,
-                                key = "slide_${slide.slideNumber}_title",
-                                label = "Paragraph",
-                                text = slide.title
-                            )
+                            color = primaryInk
                         )
                         if (slide.bodyLines.isNotEmpty()) {
                             HorizontalDivider(color = if (isDarkBg) Color(0xFF334155) else Color(0xFFE2E8F0))
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                slide.bodyLines.forEachIndexed { lineIdx, line ->
+                                slide.bodyLines.forEach { line ->
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .documentSelectableTarget(
-                                                registry = hitTargetRegistry,
-                                                key = "slide_${slide.slideNumber}_line_$lineIdx",
-                                                label = "Paragraph",
-                                                text = line
-                                            ),
+                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
@@ -346,14 +326,7 @@ fun OfficeOriginalSlideCard(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .documentSelectableTarget(
-                        registry = hitTargetRegistry,
-                        key = "slide_${slide.slideNumber}_notes",
-                        label = "Paragraph",
-                        text = slide.notes
-                    )
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
@@ -383,9 +356,7 @@ fun WordRichBlockContent(
     borderColor: Color,
     lineSpacingOverride: Float? = null,
     justifyBodyText: Boolean = false,
-    darkPaper: Boolean = false,
-    hitTargetRegistry: DocumentHitTargetRegistry? = null,
-    targetKey: String = ""
+    darkPaper: Boolean = false
 ) {
     if (block.image != null) {
         val img = block.image
@@ -420,43 +391,23 @@ fun WordRichBlockContent(
     }
 
     if (block.chart != null) {
-        val chartText = remember(block) { DocumentTextExtractor.extractWordBlockText(block) }
-        Box(
-            modifier = Modifier.documentSelectableTarget(
-                registry = hitTargetRegistry,
-                key = targetKey.ifEmpty { "chart_${block.hashCode()}" },
-                label = "Chart",
-                text = chartText
-            )
-        ) {
-            OfficeChartCard(
-                chart = block.chart,
-                inkColor = defaultInkColor,
-                borderColor = borderColor
-            )
-        }
+        OfficeChartCard(
+            chart = block.chart,
+            inkColor = defaultInkColor,
+            borderColor = borderColor
+        )
         return
     }
 
     if (block.tableRows.isNotEmpty()) {
-        val tableText = remember(block) { DocumentTextExtractor.extractWordBlockText(block) }
-        Box(
-            modifier = Modifier.documentSelectableTarget(
-                registry = hitTargetRegistry,
-                key = targetKey.ifEmpty { "table_${block.hashCode()}" },
-                label = "Table",
-                text = tableText
-            )
-        ) {
-            WordTableContent(
-                rows = block.tableRows,
-                hasBorders = block.tableHasBorders,
-                baseFontSizeSp = baseFontSizeSp,
-                defaultInkColor = defaultInkColor,
-                borderColor = borderColor,
-                darkPaper = darkPaper
-            )
-        }
+        WordTableContent(
+            rows = block.tableRows,
+            hasBorders = block.tableHasBorders,
+            baseFontSizeSp = baseFontSizeSp,
+            defaultInkColor = defaultInkColor,
+            borderColor = borderColor,
+            darkPaper = darkPaper
+        )
         return
     }
 
@@ -528,16 +479,9 @@ fun WordRichBlockContent(
         }
     }
 
-    val blockSelectableText = remember(block) { DocumentTextExtractor.extractWordBlockText(block) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .documentSelectableTarget(
-                registry = hitTargetRegistry,
-                key = targetKey.ifEmpty { "para_${block.hashCode()}" },
-                label = "Paragraph",
-                text = blockSelectableText
-            )
             .padding(start = indentDp)
     ) {
         Text(
@@ -826,9 +770,7 @@ fun OfficeOriginalExcelContent(
     pillContentColor: Color = MaterialTheme.colorScheme.onBackground,
     wrapCellText: Boolean = true,
     highlightHeaderRow: Boolean = true,
-    alternateRowShading: Boolean = true,
-    hitTargetRegistry: DocumentHitTargetRegistry? = null,
-    onLongPress: ((Offset, Int) -> Unit)? = null
+    alternateRowShading: Boolean = true
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
     var selectedSheetIdx by remember(workbook) { mutableIntStateOf(0) }
@@ -869,7 +811,6 @@ fun OfficeOriginalExcelContent(
             zoomState = zoomState,
             onSingleTap = onToggleUi,
             onUserInteraction = onZoomInteraction,
-            onLongPress = onLongPress?.let { cb -> { offset -> cb(offset, safeIndex) } },
             onVerticalOverflowPan = { overflowY ->
                 val safeScale = zoomState.scale.coerceAtLeast(1f)
                 val consumedChildDelta = listState.dispatchRawDelta(-overflowY / safeScale)
@@ -1097,12 +1038,6 @@ fun OfficeOriginalExcelContent(
                                                     .clipToBounds()
                                                     .then(if (bg != null) Modifier.background(bg) else Modifier)
                                                     .then(if (showGridlines) Modifier.border(0.5.dp, PaperBorder) else Modifier)
-                                                    .documentSelectableTarget(
-                                                        registry = hitTargetRegistry,
-                                                        key = "excel_${safeIndex}_${rIdx}_$col",
-                                                        label = "Cell",
-                                                        text = cell?.text.orEmpty()
-                                                    )
                                                     .padding(horizontal = cellHorizontalPad, vertical = 6.dp),
                                                 contentAlignment = Alignment.CenterStart
                                             ) {
