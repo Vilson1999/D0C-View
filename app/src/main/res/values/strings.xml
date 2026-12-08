@@ -31,8 +31,7 @@
     <string name="grant_storage_message">Allow D0C View to scan, read, rename, and delete your offline PDF, Word, Excel, PowerPoint, and Text documents across device storage and hidden folders.</string>
     <string name="empty_category_title">No %1$s documents found</string>
     <string name="loading_documents">Loading documents…</string>
-    <string name="locked_document_title">Password Protected</string>
-    <string name="locked_document_subtitle">Enter password to unlock %1$s</string>
+    <string name="locked_document_title">Enter password</string>
     <string name="password_field_label">Password</string>
     <string name="password_incorrect_error">Incorrect password. Please try again.</string>
     <string name="action_unlock">Unlock</string>

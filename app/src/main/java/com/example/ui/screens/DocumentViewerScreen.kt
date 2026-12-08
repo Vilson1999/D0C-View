@@ -1069,15 +1069,6 @@ private fun PasswordUnlockPane(
                     textAlign = TextAlign.Center
                 )
 
-                Text(
-                    text = stringResource(R.string.locked_document_subtitle, docName),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
                 OutlinedTextField(
                     value = passwordInput,
                     onValueChange = {
