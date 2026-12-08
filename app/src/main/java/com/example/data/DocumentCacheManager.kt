@@ -103,7 +103,10 @@ class DocumentCacheManager(private val context: Context) {
     }
 
     fun putMemoryParsed(doc: DocumentItem, parsed: ParsedDocument, variantTag: String = DEFAULT_VARIANT) {
-        if (parsed !is ParsedDocument.Pdf && parsed !is ParsedDocument.Error) {
+        if (parsed !is ParsedDocument.Pdf &&
+            parsed !is ParsedDocument.Error &&
+            parsed !is ParsedDocument.PasswordRequired
+        ) {
             memoryParsedCache.put(cacheEntryKey(doc, variantTag), parsed)
         }
     }
@@ -118,7 +121,10 @@ class DocumentCacheManager(private val context: Context) {
     }
 
     fun saveDiskParsed(doc: DocumentItem, parsed: ParsedDocument, variantTag: String = DEFAULT_VARIANT) {
-        if (parsed is ParsedDocument.Pdf || parsed is ParsedDocument.Error) return
+        if (parsed is ParsedDocument.Pdf ||
+            parsed is ParsedDocument.Error ||
+            parsed is ParsedDocument.PasswordRequired
+        ) return
         val memKey = cacheEntryKey(doc, variantTag)
         memoryParsedCache.put(memKey, parsed)
         if (!parsedDocsDir.exists()) parsedDocsDir.mkdirs()
@@ -157,9 +163,14 @@ class DocumentCacheManager(private val context: Context) {
         return null
     }
 
-    fun getCachedPdfPageBitmap(docKey: String, pageIndex: Int, widthPx: Int): Bitmap? {
+    fun getCachedPdfPageBitmap(
+        docKey: String,
+        pageIndex: Int,
+        widthPx: Int,
+        allowDiskCache: Boolean = true
+    ): Bitmap? {
         getMemoryPdfPageBitmap(docKey, pageIndex, widthPx)?.let { return it }
-        if (!PdfBitmapCachePolicy.shouldPersistPageToDisk(pageIndex)) return null
+        if (!allowDiskCache || !PdfBitmapCachePolicy.shouldPersistPageToDisk(pageIndex)) return null
         val memKey = "${docKey}_${pageIndex}_${widthPx}"
         val activeFormat = PdfBitmapCachePolicy.selectLosslessFormat(Build.VERSION.SDK_INT)
         val candidates = if (activeFormat == LosslessBitmapFormat.WEBP_LOSSLESS) {
@@ -190,11 +201,12 @@ class DocumentCacheManager(private val context: Context) {
         pageIndex: Int,
         widthPx: Int,
         bitmap: Bitmap,
-        persistSync: Boolean = false
+        persistSync: Boolean = false,
+        allowDiskCache: Boolean = true
     ) {
         val memKey = "${docKey}_${pageIndex}_${widthPx}"
         memoryBitmapCache.put(memKey, bitmap)
-        if (!PdfBitmapCachePolicy.shouldPersistPageToDisk(pageIndex)) return
+        if (!allowDiskCache || !PdfBitmapCachePolicy.shouldPersistPageToDisk(pageIndex)) return
 
         val writeAction = {
             if (!bitmap.isRecycled && inFlightDiskBitmapWrites.add(memKey)) {
@@ -544,7 +556,10 @@ class DocumentCacheManager(private val context: Context) {
             parsed: ParsedDocument,
             maxSingleFileBytes: Long = MAX_SINGLE_PARSED_CACHE_BYTES
         ): Boolean {
-            if (parsed is ParsedDocument.Pdf || parsed is ParsedDocument.Error) return false
+            if (parsed is ParsedDocument.Pdf ||
+                parsed is ParsedDocument.Error ||
+                parsed is ParsedDocument.PasswordRequired
+            ) return false
             file.parentFile?.let { if (!it.exists()) it.mkdirs() }
             val tmp = File(file.parentFile, "${file.name}.tmp")
             return runCatching {
@@ -593,6 +608,7 @@ class DocumentCacheManager(private val context: Context) {
                             writeStringPages(out, parsed.pages)
                         }
                         is ParsedDocument.Pdf,
+                        is ParsedDocument.PasswordRequired,
                         is ParsedDocument.Error -> Unit
                     }
                 }

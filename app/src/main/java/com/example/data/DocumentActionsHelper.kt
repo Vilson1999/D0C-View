@@ -131,6 +131,7 @@ object DocumentActionsHelper {
                         is ParsedDocument.Pdf -> append("[PDF Document: ${doc.name} (${parsed.session.pageCount} pages)]").also {
                             parsed.session.close()
                         }
+                        is ParsedDocument.PasswordRequired -> append("Password-protected document (${doc.name})")
                         is ParsedDocument.Error -> append(parsed.message)
                     }
                 }

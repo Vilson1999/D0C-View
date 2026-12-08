@@ -15,6 +15,8 @@ import com.example.data.NormalizedRect
 import com.example.data.OfficeChart
 import com.example.data.OfficeChartType
 import com.example.data.OfficeContentSummary
+import com.example.data.OfficeDecryptResult
+import com.example.data.OfficeDecryptor
 import com.example.data.OfficeLayoutResolver
 import com.example.data.OfficeXmlFormatParser
 import com.example.data.OoxmlDocumentParser
@@ -23,6 +25,8 @@ import com.example.data.OoxmlWorkbookParser
 import com.example.data.PageTextSource
 import com.example.data.ParsedDocument
 import com.example.data.PdfBitmapCachePolicy
+import com.example.data.PdfDecryptResult
+import com.example.data.PdfDecryptor
 import com.example.data.PdfPageTextReader
 import com.example.data.PdfRenderQualityPolicy
 import com.example.data.PdfTextStreamExtractor
@@ -60,13 +64,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class ExampleUnitTest {
 
@@ -2453,5 +2462,599 @@ class ExampleUnitTest {
         )
         assertEquals("Item\tTotal\nPaper\t100", DocumentTextExtractor.extractExcelSheetText(sheet))
         assertEquals("Line 1\nLine 2", DocumentTextExtractor.extractPlainTextPage(listOf("Line 1", "Line 2")))
+    }
+
+    @Test
+    fun pdfDecryptor_unlocksRc4Aes128Aes256UserOwnerAndSilentPermissionPdfs() {
+        val pdfPadding = byteArrayOf(
+            0x28, 0xBF.toByte(), 0x4E, 0x5E, 0x4E, 0x75, 0x8A.toByte(), 0x41,
+            0x64, 0x00, 0x4E, 0x56, 0xFF.toByte(), 0xFA.toByte(), 0x01, 0x08,
+            0x2E, 0x2E, 0x00, 0xB6.toByte(), 0xD0.toByte(), 0x68, 0x3E, 0x80.toByte(),
+            0x2F, 0x0C, 0xA9.toByte(), 0xFE.toByte(), 0x64, 0x53, 0x69, 0x7A
+        )
+        fun padPw(pw: String): ByteArray {
+            val raw = pw.toByteArray(Charsets.ISO_8859_1)
+            val out = ByteArray(32)
+            val n = minOf(raw.size, 32)
+            System.arraycopy(raw, 0, out, 0, n)
+            if (n < 32) System.arraycopy(pdfPadding, 0, out, n, 32 - n)
+            return out
+        }
+        fun toHex(bytes: ByteArray): String =
+            "<" + bytes.joinToString("") { "%02X".format(it.toInt() and 0xFF) } + ">"
+        fun deriveObjKey(fileKey: ByteArray, objNum: Int, isAes: Boolean): ByteArray {
+            val md5 = MessageDigest.getInstance("MD5")
+            md5.update(fileKey)
+            md5.update(byteArrayOf(
+                (objNum and 0xFF).toByte(),
+                ((objNum shr 8) and 0xFF).toByte(),
+                0, 0, 0
+            ))
+            if (isAes) md5.update(byteArrayOf(0x73, 0x41, 0x6C, 0x54))
+            return md5.digest().copyOf(minOf(fileKey.size + 5, 16))
+        }
+        fun encryptAesCbcIv(key: ByteArray, iv: ByteArray, plain: ByteArray): ByteArray {
+            val padLen = 16 - (plain.size % 16)
+            val padded = plain.copyOf(plain.size + padLen)
+            for (i in plain.size until padded.size) padded[i] = padLen.toByte()
+            val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+            return iv + cipher.doFinal(padded)
+        }
+        fun buildPdfWithR3OrR4(
+            lineText: String,
+            userPw: String,
+            ownerPw: String,
+            r: Int,
+            useAes: Boolean
+        ): ByteArray {
+            val fileId0 = ByteArray(16) { (it + 1).toByte() }
+            val pFlags = -4
+            val keyLen = 16
+            val md5 = MessageDigest.getInstance("MD5")
+            md5.update(padPw(ownerPw))
+            var oKey = md5.digest()
+            repeat(50) {
+                md5.reset(); md5.update(oKey, 0, keyLen); oKey = md5.digest()
+            }
+            var oVal = PdfDecryptor.rc4(oKey.copyOf(keyLen), padPw(userPw))
+            for (i in 1..19) {
+                val mod = ByteArray(keyLen) { idx -> (oKey[idx].toInt() xor i).toByte() }
+                oVal = PdfDecryptor.rc4(mod, oVal)
+            }
+            md5.reset()
+            md5.update(padPw(userPw))
+            md5.update(oVal)
+            md5.update(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(pFlags).array())
+            md5.update(fileId0)
+            var fileKey = md5.digest()
+            repeat(50) {
+                md5.reset(); md5.update(fileKey, 0, keyLen); fileKey = md5.digest()
+            }
+            fileKey = fileKey.copyOf(keyLen)
+            md5.reset(); md5.update(pdfPadding); md5.update(fileId0)
+            var uVal = PdfDecryptor.rc4(fileKey, md5.digest())
+            for (i in 1..19) {
+                val mod = ByteArray(keyLen) { idx -> (fileKey[idx].toInt() xor i).toByte() }
+                uVal = PdfDecryptor.rc4(mod, uVal)
+            }
+            uVal = uVal + ByteArray(16)
+
+            val contentPlain = "BT\n/F1 12 Tf\n72 720 Td\n($lineText) Tj\nET"
+                .toByteArray(Charsets.ISO_8859_1)
+            val encStream = if (useAes) {
+                encryptAesCbcIv(
+                    deriveObjKey(fileKey, 4, true),
+                    ByteArray(16) { 0x11 },
+                    contentPlain
+                )
+            } else {
+                PdfDecryptor.rc4(deriveObjKey(fileKey, 4, false), contentPlain)
+            }
+            val encryptDict = if (r == 4 && useAes) {
+                "<< /Filter /Standard /V 4 /R 4 /Length 128 /P $pFlags " +
+                    "/CF << /StdCF << /CFM /AESV2 /Length 16 >> >> " +
+                    "/StmF /StdCF /StrF /StdCF /O ${toHex(oVal)} /U ${toHex(uVal)} >>"
+            } else {
+                "<< /Filter /Standard /V 2 /R 3 /Length 128 /P $pFlags " +
+                    "/O ${toHex(oVal)} /U ${toHex(uVal)} >>"
+            }
+            val out = ByteArrayOutputStream()
+            fun w(s: String) = out.write(s.toByteArray(Charsets.ISO_8859_1))
+            w("%PDF-1.6\n")
+            w("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+            w("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+            w("3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n")
+            w("4 0 obj\n<< /Length ${encStream.size} >>\nstream\n")
+            out.write(encStream)
+            w("\nendstream\nendobj\n")
+            w("5 0 obj\n$encryptDict\nendobj\n")
+            w("trailer\n<< /Root 1 0 R /Encrypt 5 0 R /ID [${toHex(fileId0)} ${toHex(fileId0)}] >>\n%%EOF\n")
+            return out.toByteArray()
+        }
+
+        // 1. R=3 RC4-128: prompt when null, reject wrong password, accept both User & Owner passwords
+        val rc4Pdf = buildPdfWithR3OrR4("Secret RC4 PDF Line", "user123", "owner456", r = 3, useAes = false)
+        assertTrue(PdfDecryptor.isPdfEncrypted(rc4Pdf))
+        assertTrue(PdfDecryptor.decrypt(rc4Pdf, null) is PdfDecryptResult.PasswordRequired)
+        assertTrue(PdfDecryptor.decrypt(rc4Pdf, "wrong") is PdfDecryptResult.IncorrectPassword)
+        val rc4User = PdfDecryptor.decrypt(rc4Pdf, "user123") as PdfDecryptResult.Decrypted
+        assertTrue(PdfTextStreamExtractor.extractPageText(rc4User.bytes, 0).contains("Secret RC4 PDF Line"))
+        assertFalse(PdfDecryptor.isPdfEncrypted(rc4User.bytes))
+        val rc4Owner = PdfDecryptor.decrypt(rc4Pdf, "owner456") as PdfDecryptResult.Decrypted
+        assertTrue(PdfTextStreamExtractor.extractPageText(rc4Owner.bytes, 0).contains("Secret RC4 PDF Line"))
+
+        // 2. Owner-only permission-locked PDF (empty user password "") unlocks silently with password = null
+        val ownerOnlyPdf = buildPdfWithR3OrR4("Permission Locked Text", "", "admin999", r = 3, useAes = false)
+        val silentUnlock = PdfDecryptor.decrypt(ownerOnlyPdf, null) as PdfDecryptResult.Decrypted
+        assertTrue(PdfTextStreamExtractor.extractPageText(silentUnlock.bytes, 0).contains("Permission Locked Text"))
+
+        // 3. R=4 AES-128-CBC (/AESV2)
+        val aes128Pdf = buildPdfWithR3OrR4("AES128 Protected Body", "aesPass", "aesOwner", r = 4, useAes = true)
+        assertTrue(PdfDecryptor.decrypt(aes128Pdf, null) is PdfDecryptResult.PasswordRequired)
+        assertTrue(PdfDecryptor.decrypt(aes128Pdf, "bad") is PdfDecryptResult.IncorrectPassword)
+        val aes128Dec = PdfDecryptor.decrypt(aes128Pdf, "aesPass") as PdfDecryptResult.Decrypted
+        assertTrue(PdfTextStreamExtractor.extractPageText(aes128Dec.bytes, 0).contains("AES128 Protected Body"))
+
+        // 4. R=6 AES-256-CBC (ISO 32000-2 Algorithm 2.B /AESV3)
+        fun r6Hash(pwBytes: ByteArray, salt8: ByteArray, userKey48: ByteArray): ByteArray {
+            val sha256 = MessageDigest.getInstance("SHA-256")
+            sha256.update(pwBytes); sha256.update(salt8)
+            if (userKey48.isNotEmpty()) sha256.update(userKey48)
+            var k = sha256.digest()
+            var round = 0
+            while (true) {
+                val blockLen = pwBytes.size + k.size + userKey48.size
+                val k1 = ByteArray(blockLen * 64)
+                var off = 0
+                repeat(64) {
+                    System.arraycopy(pwBytes, 0, k1, off, pwBytes.size); off += pwBytes.size
+                    System.arraycopy(k, 0, k1, off, k.size); off += k.size
+                    if (userKey48.isNotEmpty()) {
+                        System.arraycopy(userKey48, 0, k1, off, userKey48.size); off += userKey48.size
+                    }
+                }
+                val c = Cipher.getInstance("AES/CBC/NoPadding")
+                c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(k.copyOfRange(0, 16), "AES"), IvParameterSpec(k.copyOfRange(16, 32)))
+                val e = c.doFinal(k1)
+                val mod3 = BigInteger(1, e.copyOfRange(0, 16)).mod(BigInteger.valueOf(3)).toInt()
+                val alg = when (mod3) { 0 -> "SHA-256"; 1 -> "SHA-384"; else -> "SHA-512" }
+                k = MessageDigest.getInstance(alg).digest(e)
+                round++
+                val lastByte = e[e.lastIndex].toInt() and 0xFF
+                if (round >= 64 && lastByte <= round - 32) break
+            }
+            return k.copyOf(32)
+        }
+        val fileKey256 = ByteArray(32) { (it * 7 + 3).toByte() }
+        val uPwBytes = "R6Secret!".toByteArray(Charsets.UTF_8)
+        val oPwBytes = "R6Owner!".toByteArray(Charsets.UTF_8)
+        val uValSalt = ByteArray(8) { 0x21 }
+        val uKeySalt = ByteArray(8) { 0x22 }
+        val uHash = r6Hash(uPwBytes, uValSalt, ByteArray(0))
+        val uFull48 = uHash + uValSalt + uKeySalt
+        val ueWrapKey = r6Hash(uPwBytes, uKeySalt, ByteArray(0))
+        val cWrap = Cipher.getInstance("AES/CBC/NoPadding")
+        cWrap.init(Cipher.ENCRYPT_MODE, SecretKeySpec(ueWrapKey, "AES"), IvParameterSpec(ByteArray(16)))
+        val ue = cWrap.doFinal(fileKey256)
+
+        val oValSalt = ByteArray(8) { 0x31 }
+        val oKeySalt = ByteArray(8) { 0x32 }
+        val oHash = r6Hash(oPwBytes, oValSalt, uFull48)
+        val oFull48 = oHash + oValSalt + oKeySalt
+        val oeWrapKey = r6Hash(oPwBytes, oKeySalt, uFull48)
+        cWrap.init(Cipher.ENCRYPT_MODE, SecretKeySpec(oeWrapKey, "AES"), IvParameterSpec(ByteArray(16)))
+        val oe = cWrap.doFinal(fileKey256)
+
+        val r6StreamPlain = "BT\n/F1 12 Tf\n72 720 Td\n(AES256 R6 Hello) Tj\nET".toByteArray(Charsets.ISO_8859_1)
+        val r6StreamEnc = encryptAesCbcIv(fileKey256, ByteArray(16) { 0x44 }, r6StreamPlain)
+        val r6Pdf = ByteArrayOutputStream().apply {
+            fun w(s: String) = write(s.toByteArray(Charsets.ISO_8859_1))
+            w("%PDF-1.7\n")
+            w("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+            w("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+            w("3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n")
+            w("4 0 obj\n<< /Length ${r6StreamEnc.size} >>\nstream\n")
+            write(r6StreamEnc)
+            w("\nendstream\nendobj\n")
+            w("5 0 obj\n<< /Filter /Standard /V 5 /R 6 /Length 256 /P -4 /CF << /StdCF << /CFM /AESV3 /Length 32 >> >> /StmF /StdCF /StrF /StdCF /O ${toHex(oFull48)} /U ${toHex(uFull48)} /OE ${toHex(oe)} /UE ${toHex(ue)} >>\nendobj\n")
+            w("trailer\n<< /Root 1 0 R /Encrypt 5 0 R >>\n%%EOF\n")
+        }.toByteArray()
+
+        assertTrue(PdfDecryptor.decrypt(r6Pdf, null) is PdfDecryptResult.PasswordRequired)
+        assertTrue(PdfDecryptor.decrypt(r6Pdf, "wrongR6") is PdfDecryptResult.IncorrectPassword)
+        val r6DecUser = PdfDecryptor.decrypt(r6Pdf, "R6Secret!") as PdfDecryptResult.Decrypted
+        assertTrue(PdfTextStreamExtractor.extractPageText(r6DecUser.bytes, 0).contains("AES256 R6 Hello"))
+        val r6DecOwner = PdfDecryptor.decrypt(r6Pdf, "R6Owner!") as PdfDecryptResult.Decrypted
+        assertTrue(PdfTextStreamExtractor.extractPageText(r6DecOwner.bytes, 0).contains("AES256 R6 Hello"))
+    }
+
+    @Test
+    fun officeDecryptor_unlocksAgileStandardOoxmlAndLegacyEncryptedFiles() {
+        fun resizeBlock(bytes: ByteArray, targetLen: Int): ByteArray {
+            if (bytes.size == targetLen) return bytes
+            if (bytes.size > targetLen) return bytes.copyOf(targetLen)
+            return bytes.copyOf(targetLen).also {
+                for (i in bytes.size until targetLen) it[i] = 0x36.toByte()
+            }
+        }
+
+        // 1. MS-OFFCRYPTO Agile Encryption (.docx with AES-256-CBC + SHA-512)
+        val docxBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("word/document.xml"))
+                zos.write(
+                    """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:body><w:p><w:r><w:t>Agile Encrypted DOCX Content</w:t></w:r></w:p></w:body>
+                    </w:document>
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                )
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+
+        val agilePassword = "SecretPass!"
+        val keySalt = ByteArray(16) { (it + 10).toByte() }
+        val pwSalt = ByteArray(16) { (it + 30).toByte() }
+        val secretDocKey = ByteArray(32) { (it + 50).toByte() }
+        val spinCount = 128
+
+        val md512 = MessageDigest.getInstance("SHA-512")
+        md512.update(pwSalt); md512.update(agilePassword.toByteArray(Charsets.UTF_16LE))
+        var hBase = md512.digest()
+        val iterBytes = ByteArray(4)
+        for (i in 0 until spinCount) {
+            iterBytes[0] = (i and 0xFF).toByte()
+            iterBytes[1] = ((i shr 8) and 0xFF).toByte()
+            iterBytes[2] = ((i shr 16) and 0xFF).toByte()
+            iterBytes[3] = ((i shr 24) and 0xFF).toByte()
+            md512.reset(); md512.update(iterBytes); md512.update(hBase); hBase = md512.digest()
+        }
+        fun agileBlockKey(block: ByteArray): ByteArray {
+            md512.reset(); md512.update(hBase); md512.update(block)
+            return md512.digest().copyOf(32)
+        }
+        fun aesCbcEnc(key: ByteArray, iv: ByteArray, input: ByteArray): ByteArray {
+            val c = Cipher.getInstance("AES/CBC/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+            return c.doFinal(input)
+        }
+
+        val verifierPlain = ByteArray(16) { 0x5A }
+        val verifierHashPlain = MessageDigest.getInstance("SHA-512").digest(verifierPlain)
+        val encVerifierIn = aesCbcEnc(
+            agileBlockKey(byteArrayOf(0xFE.toByte(), 0xA7.toByte(), 0xD2.toByte(), 0x76.toByte(), 0x3B, 0x4B, 0x9E.toByte(), 0x79)),
+            pwSalt,
+            verifierPlain
+        )
+        val encVerifierVal = aesCbcEnc(
+            agileBlockKey(byteArrayOf(0xD7.toByte(), 0xAA.toByte(), 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E)),
+            pwSalt,
+            verifierHashPlain
+        )
+        val encKeyVal = aesCbcEnc(
+            agileBlockKey(byteArrayOf(0x14, 0x6E, 0x0B, 0xE7.toByte(), 0xAB.toByte(), 0xAC.toByte(), 0xD0.toByte(), 0xD6.toByte())),
+            pwSalt,
+            secretDocKey
+        )
+
+        val b64 = Base64.getEncoder()
+        val xmlDesc = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <encryption xmlns="http://schemas.microsoft.com/office/2006/encryption"
+                        xmlns:p="http://schemas.microsoft.com/office/2006/keyEncryptor/password">
+              <keyData saltSize="16" blockSize="16" keyBits="256" hashSize="64"
+                       cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512"
+                       saltValue="${b64.encodeToString(keySalt)}"/>
+              <keyEncryptors>
+                <keyEncryptor uri="http://schemas.microsoft.com/office/2006/keyEncryptor/password">
+                  <p:encryptedKey spinCount="$spinCount" saltSize="16" blockSize="16" keyBits="256" hashSize="64"
+                                  cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512"
+                                  saltValue="${b64.encodeToString(pwSalt)}"
+                                  encryptedVerifierHashInput="${b64.encodeToString(encVerifierIn)}"
+                                  encryptedVerifierHashValue="${b64.encodeToString(encVerifierVal)}"
+                                  encryptedKeyValue="${b64.encodeToString(encKeyVal)}"/>
+                </keyEncryptor>
+              </keyEncryptors>
+            </encryption>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val agileEncInfo = ByteArray(8 + xmlDesc.size).apply {
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0, 4); putShort(2, 4); putInt(4, 0x40)
+            }
+            System.arraycopy(xmlDesc, 0, this, 8, xmlDesc.size)
+        }
+        val agileEncPkg = ByteArrayOutputStream().apply {
+            write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(docxBytes.size.toLong()).array())
+            var off = 0
+            var seg = 0
+            while (off < docxBytes.size) {
+                val end = minOf(off + 4096, docxBytes.size)
+                val chunk = docxBytes.copyOfRange(off, end)
+                val aligned = if (chunk.size % 16 == 0) chunk else chunk.copyOf(((chunk.size + 15) / 16) * 16)
+                md512.reset()
+                md512.update(keySalt)
+                md512.update(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(seg).array())
+                val iv = resizeBlock(md512.digest(), 16)
+                write(aesCbcEnc(secretDocKey, iv, aligned))
+                off = end; seg++
+            }
+        }.toByteArray()
+
+        val encryptedDocxOle = buildMinimalOle2(
+            listOf("EncryptionInfo" to agileEncInfo, "EncryptedPackage" to agileEncPkg)
+        )
+        assertTrue(OfficeDecryptor.isEncryptedContainer(encryptedDocxOle))
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encryptedDocxOle, DocType.DOC, null) is OfficeDecryptResult.PasswordRequired)
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encryptedDocxOle, DocType.DOC, "WrongPw") is OfficeDecryptResult.IncorrectPassword)
+        val unlockedDocx = OfficeDecryptor.decryptOoxmlOrLegacy(encryptedDocxOle, DocType.DOC, agilePassword) as OfficeDecryptResult.DecryptedOoxml
+        val parsedBlocks = OoxmlDocumentParser.parseDocxBytes(unlockedDocx.zipBytes)
+        assertTrue(parsedBlocks.any { it.text.contains("Agile Encrypted DOCX Content") })
+
+        // 2. MS-OFFCRYPTO Standard Encryption (.xlsx AES-128-ECB + SHA-1)
+        val xlsxBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                fun put(name: String, txt: String) {
+                    zos.putNextEntry(ZipEntry(name)); zos.write(txt.toByteArray()); zos.closeEntry()
+                }
+                put("xl/workbook.xml", """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                put("xl/_rels/workbook.xml.rels", """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                put("xl/worksheets/sheet1.xml", """<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Protected Cell</t></is></c></row></sheetData></worksheet>""")
+            }
+            baos.toByteArray()
+        }
+
+        val stdSalt = ByteArray(16) { (it + 7).toByte() }
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        sha1.update(stdSalt); sha1.update("Excel2026".toByteArray(Charsets.UTF_16LE))
+        var hStd = sha1.digest()
+        val iterStd = ByteArray(4)
+        for (i in 0 until 50000) {
+            iterStd[0] = (i and 0xFF).toByte()
+            iterStd[1] = ((i shr 8) and 0xFF).toByte()
+            iterStd[2] = ((i shr 16) and 0xFF).toByte()
+            iterStd[3] = ((i shr 24) and 0xFF).toByte()
+            sha1.reset(); sha1.update(iterStd); sha1.update(hStd); hStd = sha1.digest()
+        }
+        sha1.reset(); sha1.update(hStd); sha1.update(ByteArray(4))
+        val hStdFinal = sha1.digest()
+        val buf1 = ByteArray(64) { 0x36.toByte() }
+        for (i in 0 until 20) buf1[i] = (buf1[i].toInt() xor (hStdFinal[i].toInt() and 0xFF)).toByte()
+        val stdKey = MessageDigest.getInstance("SHA-1").digest(buf1).copyOf(16)
+        val ecbEnc = Cipher.getInstance("AES/ECB/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(stdKey, "AES"))
+        }
+        val stdVerifierPlain = ByteArray(16) { 0x33 }
+        val stdVerifierHashAligned = MessageDigest.getInstance("SHA-1").digest(stdVerifierPlain).copyOf(32)
+        val stdEncInfo = ByteArray(12 + 32 + 4 + 16 + 16 + 4 + 32).apply {
+            val b = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
+            b.putShort(0, 3); b.putShort(2, 2); b.putInt(4, 0x24); b.putInt(8, 32)
+            b.putInt(20, 0x660E); b.putInt(28, 128)
+            val vOff = 12 + 32
+            b.putInt(vOff, 16)
+            System.arraycopy(stdSalt, 0, this, vOff + 4, 16)
+            System.arraycopy(ecbEnc.doFinal(stdVerifierPlain), 0, this, vOff + 20, 16)
+            b.putInt(vOff + 36, 20)
+            System.arraycopy(ecbEnc.doFinal(stdVerifierHashAligned), 0, this, vOff + 40, 32)
+        }
+        val alignedXlsx = if (xlsxBytes.size % 16 == 0) xlsxBytes else xlsxBytes.copyOf(((xlsxBytes.size + 15) / 16) * 16)
+        val stdEncPkg = ByteArrayOutputStream().apply {
+            write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(xlsxBytes.size.toLong()).array())
+            write(ecbEnc.doFinal(alignedXlsx))
+        }.toByteArray()
+        val encryptedXlsxOle = buildMinimalOle2(
+            listOf("EncryptionInfo" to stdEncInfo, "EncryptedPackage" to stdEncPkg)
+        )
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encryptedXlsxOle, DocType.EXCEL, null) is OfficeDecryptResult.PasswordRequired)
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encryptedXlsxOle, DocType.EXCEL, "Nope") is OfficeDecryptResult.IncorrectPassword)
+        val unlockedXlsx = OfficeDecryptor.decryptOoxmlOrLegacy(encryptedXlsxOle, DocType.EXCEL, "Excel2026") as OfficeDecryptResult.DecryptedOoxml
+        val workbook = OoxmlWorkbookParser.parseXlsxBytes(unlockedXlsx.zipBytes)
+        assertEquals("Protected Cell", workbook.sheets[0].rows[0].cells[0].text)
+
+        // 3. Legacy Word .doc RC4-40 (v1.1 MD5)
+        fun legacyMd5Digest(pw: String, salt16: ByteArray): ByteArray {
+            val raw = pw.toByteArray(Charsets.UTF_16LE)
+            val trunc = if (raw.size > 32) raw.copyOf(32) else raw
+            val h0 = MessageDigest.getInstance("MD5").digest(trunc)
+            val md5 = MessageDigest.getInstance("MD5")
+            repeat(16) { md5.update(h0, 0, 5); md5.update(salt16, 0, 16) }
+            return md5.digest()
+        }
+        fun legacyMd5BlockKey(digest: ByteArray, block: Int): ByteArray {
+            val md5 = MessageDigest.getInstance("MD5")
+            md5.update(digest, 0, 5)
+            md5.update(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(block).array())
+            return md5.digest()
+        }
+
+        val docText = "Encrypted Legacy DOC\r"
+        val docTextBytes = docText.toByteArray(Charsets.ISO_8859_1)
+        val wordPlain = ByteArray(0x0800 + docTextBytes.size)
+        ByteBuffer.wrap(wordPlain).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0, 0xA5EC.toShort())
+            putShort(0x000A, (0x0100 or 0x0200).toShort()) // fEncrypted + 1Table
+            putInt(0x004C, docText.length)
+            putInt(0x01A2, 52) // fcClx right after 52-byte RC4 header in 1Table
+            putInt(0x01A6, 1 + 4 + 8 + 8)
+        }
+        System.arraycopy(docTextBytes, 0, wordPlain, 0x0800, docTextBytes.size)
+
+        val docSalt = ByteArray(16) { (it + 1).toByte() }
+        val docDigest = legacyMd5Digest("Doc97", docSalt)
+        val docVerPlain = ByteArray(16) { 0x41 }
+        val docVerEnc = PdfDecryptor.rc4(
+            legacyMd5BlockKey(docDigest, 0),
+            docVerPlain + MessageDigest.getInstance("MD5").digest(docVerPlain)
+        )
+        val clxLen = 1 + 4 + 8 + 8
+        val clxPlain = ByteArray(clxLen).apply {
+            this[0] = 0x02
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(1, 16)
+                putInt(5, 0)
+                putInt(9, docText.length)
+                putInt(15, (0x0800 * 2) or 0x40000000)
+            }
+        }
+        val tablePlain = ByteArray(52 + clxLen)
+        ByteBuffer.wrap(tablePlain).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0, 1); putShort(2, 1)
+        }
+        System.arraycopy(docSalt, 0, tablePlain, 4, 16)
+        System.arraycopy(docVerEnc, 0, tablePlain, 20, 32)
+        System.arraycopy(clxPlain, 0, tablePlain, 52, clxLen)
+
+        fun enc512(src: ByteArray, keepPrefix: Int): ByteArray {
+            val out = src.copyOf()
+            var off = 0; var blk = 0
+            while (off < out.size) {
+                val end = minOf(off + 512, out.size)
+                val enc = PdfDecryptor.rc4(legacyMd5BlockKey(docDigest, blk), out.copyOfRange(off, end))
+                val ws = if (off < keepPrefix) minOf(keepPrefix, end) else off
+                if (ws < end) System.arraycopy(enc, ws - off, out, ws, end - ws)
+                off = end; blk++
+            }
+            return out
+        }
+        val encDocOle = buildMinimalOle2(
+            listOf("WordDocument" to enc512(wordPlain, 0x44), "1Table" to enc512(tablePlain, 52))
+        )
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encDocOle, DocType.DOC, null) is OfficeDecryptResult.PasswordRequired)
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encDocOle, DocType.DOC, "bad") is OfficeDecryptResult.IncorrectPassword)
+        val decLegacyWord = OfficeDecryptor.decryptOoxmlOrLegacy(encDocOle, DocType.DOC, "Doc97") as OfficeDecryptResult.DecryptedLegacyWord
+        val parsedLegacyDoc = LegacyOfficeBinaryParser.parseDecryptedLegacyWord(
+            decLegacyWord.wordDocStream,
+            decLegacyWord.tableStream,
+            "locked.doc"
+        )
+        assertTrue(parsedLegacyDoc.blocks.any { it.text.contains("Encrypted Legacy DOC") })
+
+        // 4. Legacy Excel .xls BIFF8 FILEPASS RC4-40
+        fun biffRec(id: Int, payload: ByteArray): ByteArray {
+            val out = ByteArray(4 + payload.size)
+            ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0, id.toShort()); putShort(2, payload.size.toShort())
+            }
+            System.arraycopy(payload, 0, out, 4, payload.size)
+            return out
+        }
+        val xlsSalt = ByteArray(16) { (it + 2).toByte() }
+        val xlsDigest = legacyMd5Digest("Xls97", xlsSalt)
+        val xlsVerPlain = ByteArray(16) { 0x62 }
+        val xlsVerEnc = PdfDecryptor.rc4(
+            legacyMd5BlockKey(xlsDigest, 0),
+            xlsVerPlain + MessageDigest.getInstance("MD5").digest(xlsVerPlain)
+        )
+        val filePassPayload = ByteArray(54).apply {
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0, 1); putShort(2, 1); putShort(4, 1)
+            }
+            System.arraycopy(xlsSalt, 0, this, 6, 16)
+            System.arraycopy(xlsVerEnc, 0, this, 22, 32)
+        }
+        val filePassRec = biffRec(0x002F, filePassPayload)
+        val xlsSheetName = "Locked".toByteArray(Charsets.ISO_8859_1)
+        val boundsheetPayload = ByteArray(8 + xlsSheetName.size).apply {
+            this[6] = xlsSheetName.size.toByte()
+            this[7] = 0
+            System.arraycopy(xlsSheetName, 0, this, 8, xlsSheetName.size)
+        }
+        val sstStr = "SecretValue".toByteArray(Charsets.ISO_8859_1)
+        val sstPayload = ByteArray(8 + 3 + sstStr.size).apply {
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(0, 1); putInt(4, 1); putShort(8, sstStr.size.toShort())
+            }
+            this[10] = 0
+            System.arraycopy(sstStr, 0, this, 11, sstStr.size)
+        }
+        val labelSstPayload = ByteArray(10).apply {
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0, 0); putShort(2, 0); putInt(6, 0)
+            }
+        }
+        val rkPayload = ByteArray(10).apply {
+            ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0, 0); putShort(2, 1); putInt(6, (42 shl 2) or 0x02)
+            }
+        }
+        val bsOffset = filePassRec.size + (4 + boundsheetPayload.size) + (4 + sstPayload.size) + 4
+        ByteBuffer.wrap(boundsheetPayload).order(ByteOrder.LITTLE_ENDIAN).putInt(0, bsOffset)
+
+        val wbStream = ByteArrayOutputStream().apply {
+            write(filePassRec)
+            write(biffRec(0x0085, boundsheetPayload))
+            write(biffRec(0x00FC, sstPayload))
+            write(biffRec(0x000A, ByteArray(0)))
+            write(biffRec(0x00FD, labelSstPayload))
+            write(biffRec(0x027E, rkPayload))
+            write(biffRec(0x000A, ByteArray(0)))
+        }.toByteArray()
+
+        // Encrypt Workbook records after FILEPASS identically to BIFF8 1024-byte blocks
+        run {
+            val b = ByteBuffer.wrap(wbStream).order(ByteOrder.LITTLE_ENDIAN)
+            var pos = filePassRec.size
+            val sBox = IntArray(256)
+            var activeBlk = -1; var sI = 0; var sJ = 0
+            fun seek(off: Int) {
+                val blk = off / 1024
+                if (blk != activeBlk) {
+                    activeBlk = blk
+                    val k = legacyMd5BlockKey(xlsDigest, blk)
+                    for (i in 0 until 256) sBox[i] = i
+                    var j = 0
+                    for (i in 0 until 256) {
+                        j = (j + sBox[i] + (k[i % k.size].toInt() and 0xFF)) and 0xFF
+                        val tmp = sBox[i]; sBox[i] = sBox[j]; sBox[j] = tmp
+                    }
+                    sI = 0; sJ = 0
+                    repeat(off % 1024) {
+                        sI = (sI + 1) and 0xFF; sJ = (sJ + sBox[sI]) and 0xFF
+                        val tmp = sBox[sI]; sBox[sI] = sBox[sJ]; sBox[sJ] = tmp
+                    }
+                }
+            }
+            fun xorRange(start: Int, len: Int, apply: Boolean) {
+                var p = start
+                val end = start + len
+                while (p < end) {
+                    seek(p)
+                    val blkEnd = minOf(end, ((p / 1024) + 1) * 1024)
+                    while (p < blkEnd) {
+                        sI = (sI + 1) and 0xFF; sJ = (sJ + sBox[sI]) and 0xFF
+                        val tmp = sBox[sI]; sBox[sI] = sBox[sJ]; sBox[sJ] = tmp
+                        val ks = sBox[(sBox[sI] + sBox[sJ]) and 0xFF]
+                        if (apply) wbStream[p] = (wbStream[p].toInt() xor ks).toByte()
+                        p++
+                    }
+                }
+            }
+            while (pos + 4 <= wbStream.size) {
+                val id = b.getShort(pos).toInt() and 0xFFFF
+                val len = b.getShort(pos + 2).toInt() and 0xFFFF
+                xorRange(pos, 4, false)
+                if (len > 0) {
+                    if (id == 0x0085) {
+                        xorRange(pos + 4, minOf(4, len), false)
+                        if (len > 4) xorRange(pos + 8, len - 4, true)
+                    } else {
+                        xorRange(pos + 4, len, true)
+                    }
+                }
+                pos += 4 + len
+            }
+        }
+        val encXlsOle = buildMinimalOle2(listOf("Workbook" to wbStream))
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encXlsOle, DocType.EXCEL, null) is OfficeDecryptResult.PasswordRequired)
+        assertTrue(OfficeDecryptor.decryptOoxmlOrLegacy(encXlsOle, DocType.EXCEL, "wrongXls") is OfficeDecryptResult.IncorrectPassword)
+        val decLegacyXls = OfficeDecryptor.decryptOoxmlOrLegacy(encXlsOle, DocType.EXCEL, "Xls97") as OfficeDecryptResult.DecryptedLegacyExcel
+        val parsedLegacyXls = LegacyOfficeBinaryParser.parseDecryptedLegacyXls(decLegacyXls.workbookStream, "locked.xls")
+        assertEquals("Locked", parsedLegacyXls.sheets[0].name)
+        assertEquals("SecretValue", parsedLegacyXls.sheets[0].rows[0].cells[0].text)
+        assertEquals("42", parsedLegacyXls.sheets[0].rows[0].cells[1].text)
     }
 }

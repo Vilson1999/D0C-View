@@ -69,7 +69,29 @@ internal object LegacyOfficeBinaryParser {
         }
     }
 
+    fun parseDecryptedLegacyWord(
+        wordDoc: ByteArray,
+        tableStream: ByteArray,
+        fileName: String
+    ): WordDocumentData {
+        val parsedText = extractWordTextFromFibStreams(wordDoc, tableStream)
+        if (!parsedText.isNullOrBlank()) {
+            val blocks = wordTextToBlocks(parsedText)
+            if (blocks.isNotEmpty()) {
+                return WordDocumentData(blocks = blocks, layout = OfficeLayoutResolver.DEFAULT_WORD_A4)
+            }
+        }
+        val streamFallback = extractReadableRuns(wordDoc)
+        val fallbackBlocks = cleanLinesToWordBlocks(streamFallback)
+        return if (fallbackBlocks.isNotEmpty()) {
+            WordDocumentData(blocks = fallbackBlocks, layout = OfficeLayoutResolver.DEFAULT_WORD_A4)
+        } else {
+            WordDocumentData(listOf(WordBlock("No readable content found in $fileName.")))
+        }
+    }
+
     private fun extractWordTextFromFib(ole: Ole2CompoundFile, wordDoc: ByteArray): String? {
+        if (wordDoc.size < 0x200) return null
         val fib = ByteBuffer.wrap(wordDoc).order(ByteOrder.LITTLE_ENDIAN)
         val wIdent = fib.getShort(0).toInt() and 0xFFFF
         if (wIdent != 0xA5EC && wIdent != 0xA5DC) return null
@@ -79,6 +101,14 @@ internal object LegacyOfficeBinaryParser {
         val tableStream = ole.readStream(if (useTable1) "1Table" else "0Table")
             ?: ole.readStream(if (useTable1) "0Table" else "1Table")
             ?: return null
+        return extractWordTextFromFibStreams(wordDoc, tableStream)
+    }
+
+    private fun extractWordTextFromFibStreams(wordDoc: ByteArray, tableStream: ByteArray): String? {
+        if (wordDoc.size < 0x200) return null
+        val fib = ByteBuffer.wrap(wordDoc).order(ByteOrder.LITTLE_ENDIAN)
+        val wIdent = fib.getShort(0).toInt() and 0xFFFF
+        if (wIdent != 0xA5EC && wIdent != 0xA5DC) return null
 
         val ccpText = fib.getInt(0x004C)
         if (ccpText <= 0 || wordDoc.size < 0x01AA) return null
@@ -297,6 +327,25 @@ internal object LegacyOfficeBinaryParser {
     // -------------------------------------------------------------------------
     // EXCEL (.xls BIFF8, SpreadsheetML, HTML table exports)
     // -------------------------------------------------------------------------
+
+    fun parseDecryptedLegacyXls(workbookStream: ByteArray, fileName: String): ExcelWorkbook {
+        val parsed = parseBiff8Workbook(workbookStream)
+        if (parsed.sheets.isNotEmpty()) return parsed
+        return ExcelWorkbook(
+            listOf(
+                ExcelSheet(
+                    name = "Sheet1",
+                    maxColumns = 1,
+                    rows = listOf(
+                        ExcelRow(
+                            rowNumber = 1,
+                            cells = listOf(ExcelCell(colIndex = 0, text = "No readable worksheet content found in $fileName."))
+                        )
+                    )
+                )
+            )
+        )
+    }
 
     fun parseLegacyXls(bytes: ByteArray, fileName: String): ExcelWorkbook {
         if (bytes.isEmpty()) return ExcelWorkbook(listOf(ExcelSheet(name = "Sheet1")))

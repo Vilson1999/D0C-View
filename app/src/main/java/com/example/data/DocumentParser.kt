@@ -26,6 +26,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.Charset
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 sealed interface ParsedDocument {
@@ -58,6 +59,12 @@ sealed interface ParsedDocument {
         val pages: List<List<String>>,
         val layout: OfficePageLayout = OfficeLayoutResolver.DEFAULT_WORD_A4,
         val summary: OfficeContentSummary? = null
+    ) : ParsedDocument
+
+    data class PasswordRequired(
+        val docType: DocType,
+        val isIncorrectPassword: Boolean = false,
+        val message: String? = null
     ) : ParsedDocument
 
     data class Error(val message: String) : ParsedDocument
@@ -106,7 +113,9 @@ class PdfDocumentSession(
     val viewOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
     val isFirstPageNaturallyLandscape: Boolean = false,
     private val firstPageAspectRatio: Float = 0.707f,
-    private val pdfBytesLoader: (() -> ByteArray?)? = null
+    private val pdfBytesLoader: (() -> ByteArray?)? = null,
+    private val tempBackingFile: File? = null,
+    private val persistDiskPages: Boolean = true
 ) {
     private val effectiveCacheKey: String = if (viewOrientation == DocumentViewOrientation.AUTO) {
         docKey
@@ -154,12 +163,12 @@ class PdfDocumentSession(
     ): Bitmap? = withContext(Dispatchers.IO) {
         if (isClosed) return@withContext null
         val safeWidth = PdfRenderQualityPolicy.normalizeRequestedWidth(targetWidthPx)
-        cacheManager.getCachedPdfPageBitmap(effectiveCacheKey, index, safeWidth)?.let { cached ->
+        cacheManager.getCachedPdfPageBitmap(effectiveCacheKey, index, safeWidth, allowDiskCache = persistDiskPages)?.let { cached ->
             return@withContext cached
         }
         mutex.withLock {
             if (isClosed || index !in 0 until renderer.pageCount) return@withLock null
-            cacheManager.getCachedPdfPageBitmap(effectiveCacheKey, index, safeWidth)?.let { cached ->
+            cacheManager.getCachedPdfPageBitmap(effectiveCacheKey, index, safeWidth, allowDiskCache = persistDiskPages)?.let { cached ->
                 return@withLock cached
             }
             runCatching {
@@ -206,7 +215,8 @@ class PdfDocumentSession(
                         pageIndex = index,
                         widthPx = safeWidth,
                         bitmap = finalBitmap,
-                        persistSync = persistSync
+                        persistSync = persistSync,
+                        allowDiskCache = persistDiskPages
                     )
                     finalBitmap
                 }
@@ -313,7 +323,12 @@ class PdfDocumentSession(
         for (neighbor in neighbors) {
             if (isClosed) return
             if (neighbor in 0 until pageCount &&
-                cacheManager.getCachedPdfPageBitmap(effectiveCacheKey, neighbor, safeWidth) == null
+                cacheManager.getCachedPdfPageBitmap(
+                    effectiveCacheKey,
+                    neighbor,
+                    safeWidth,
+                    allowDiskCache = persistDiskPages
+                ) == null
             ) {
                 renderPage(neighbor, safeWidth)
             }
@@ -329,8 +344,19 @@ class PdfDocumentSession(
             mutex.withLock {
                 runCatching { renderer.close() }
                 runCatching { pfd.close() }
+                runCatching { tempBackingFile?.delete() }
             }
         }
+    }
+}
+
+@RequiresApi(35)
+private object Api35PdfRendererHelper {
+    fun createRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer {
+        val params = android.graphics.pdf.LoadParams.Builder()
+            .setPassword(password)
+            .build()
+        return PdfRenderer(pfd, params)
     }
 }
 
@@ -388,7 +414,8 @@ class DocumentParser(private val context: Context) {
         doc: DocumentItem,
         settings: AppSettings = AppSettings(),
         renderFormatOverride: OfficeRenderFormat? = null,
-        documentOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO
+        documentOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
+        password: String? = null
     ): ParsedDocument = withContext(Dispatchers.IO) {
         DocViewApplication.beginBackgroundWork(context)
         try {
@@ -396,7 +423,8 @@ class DocumentParser(private val context: Context) {
                 doc = doc,
                 settings = settings,
                 renderFormatOverride = renderFormatOverride,
-                documentOrientation = documentOrientation
+                documentOrientation = documentOrientation,
+                password = password
             )
         } finally {
             DocViewApplication.endBackgroundWork(context)
@@ -436,7 +464,8 @@ class DocumentParser(private val context: Context) {
         doc: DocumentItem,
         settings: AppSettings,
         renderFormatOverride: OfficeRenderFormat? = null,
-        documentOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO
+        documentOrientation: DocumentViewOrientation = DocumentViewOrientation.AUTO,
+        password: String? = null
     ): ParsedDocument {
         val defaultFormat = when (doc.type) {
             DocType.DOC -> settings.docxRenderFormat
@@ -449,10 +478,15 @@ class DocumentParser(private val context: Context) {
 
         return runCatching {
             when (doc.type) {
-                DocType.PDF -> parsePdf(doc, documentOrientation, rememberLastPage = settings.pdfRememberLastPage)
-                DocType.DOC -> parseWordDocument(doc, settings, renderFormat, documentOrientation)
-                DocType.PPT -> parseSlidesDocument(doc, settings, renderFormat, documentOrientation)
-                DocType.EXCEL -> parseExcelDocument(doc, settings, renderFormat, documentOrientation)
+                DocType.PDF -> parsePdf(
+                    doc = doc,
+                    documentOrientation = documentOrientation,
+                    rememberLastPage = settings.pdfRememberLastPage,
+                    password = password
+                )
+                DocType.DOC -> parseWordDocument(doc, settings, renderFormat, documentOrientation, password)
+                DocType.PPT -> parseSlidesDocument(doc, settings, renderFormat, documentOrientation, password)
+                DocType.EXCEL -> parseExcelDocument(doc, settings, renderFormat, documentOrientation, password)
                 DocType.TEXT -> parseTextDocument(doc, settings, renderFormat, documentOrientation)
             }
         }.getOrElse { throwable ->
@@ -480,22 +514,30 @@ class DocumentParser(private val context: Context) {
         }
     }
 
+    private fun createTempDecryptedPdfFile(prefix: String): File {
+        return File(context.cacheDir, "${prefix}_${UUID.randomUUID()}.pdf.tmp").apply {
+            deleteOnExit()
+        }
+    }
+
     private fun parsePdf(
         doc: DocumentItem,
         documentOrientation: DocumentViewOrientation,
-        rememberLastPage: Boolean = false
+        rememberLastPage: Boolean = false,
+        password: String? = null
     ): ParsedDocument {
         val sessionKey = DocumentCacheManager.docKey(doc)
         val savedPage = if (rememberLastPage) cacheManager.loadLastPage(doc) else 0
-        val pdfBytesLoader: () -> ByteArray? = { readBytesBounded(doc) }
+        val pdfBytesLoader: () -> ByteArray? = { readBytesBounded(doc, maxBytes = 48 * 1024 * 1024) }
         val pfd = runCatching { openParcelFileDescriptor(doc) }.getOrNull()
         if (pfd != null) {
-            val directResult = openPdfFromPfd(
-                pfd = pfd,
+            val directResult = openPdfWithOptionalPassword(
+                pfdProvider = { pfd },
+                reopenPfdProvider = { openParcelFileDescriptor(doc) },
                 sessionKey = sessionKey,
-                summary = null,
                 documentOrientation = documentOrientation,
                 initialPage = savedPage,
+                password = password,
                 pdfBytesLoader = pdfBytesLoader
             )
             if (directResult !is ParsedDocument.Error || doc.isFilePath) {
@@ -507,30 +549,37 @@ class DocumentParser(private val context: Context) {
 
         // Fallback for non-seekable or pipe-backed content:// URIs opened from other apps
         val localCopy = File(context.cacheDir, "ext_pdf_${sessionKey}.pdf")
-        val copied = runCatching {
-            val stream = openInputStream(doc) ?: return@runCatching false
-            stream.use { input ->
-                localCopy.outputStream().use { output ->
-                    input.copyTo(output)
+        val copied = if (localCopy.exists() && localCopy.length() > 0L) {
+            true
+        } else {
+            runCatching {
+                val stream = openInputStream(doc) ?: return@runCatching false
+                stream.use { input ->
+                    localCopy.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
-            }
-            localCopy.exists() && localCopy.length() > 0L
-        }.getOrDefault(false)
+                localCopy.exists() && localCopy.length() > 0L
+            }.getOrDefault(false)
+        }
         if (!copied) {
             return ParsedDocument.Error("Cannot access PDF file offline.")
         }
         val copyPfd = runCatching {
             ParcelFileDescriptor.open(localCopy, ParcelFileDescriptor.MODE_READ_ONLY)
         }.getOrNull() ?: return ParsedDocument.Error("Cannot access PDF file offline.")
-        return openPdfFromPfd(
-            pfd = copyPfd,
+        return openPdfWithOptionalPassword(
+            pfdProvider = { copyPfd },
+            reopenPfdProvider = {
+                runCatching { ParcelFileDescriptor.open(localCopy, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
+            },
             sessionKey = sessionKey,
-            summary = null,
             documentOrientation = documentOrientation,
             initialPage = savedPage,
+            password = password,
             pdfBytesLoader = {
                 runCatching {
-                    if (localCopy.exists() && localCopy.length() <= 24L * 1024L * 1024L) {
+                    if (localCopy.exists() && localCopy.length() <= 48L * 1024L * 1024L) {
                         localCopy.readBytes()
                     } else null
                 }.getOrNull()
@@ -538,14 +587,180 @@ class DocumentParser(private val context: Context) {
         )
     }
 
+    private fun openPdfWithOptionalPassword(
+        pfdProvider: () -> ParcelFileDescriptor,
+        reopenPfdProvider: () -> ParcelFileDescriptor?,
+        sessionKey: String,
+        documentOrientation: DocumentViewOrientation,
+        initialPage: Int,
+        password: String?,
+        pdfBytesLoader: () -> ByteArray?
+    ): ParsedDocument {
+        val initialPfd = pfdProvider()
+        if (password == null) {
+            // Fast path: try opening unencrypted PDF directly without reading file into memory
+            val direct = runCatching {
+                val renderer = PdfRenderer(initialPfd)
+                buildPdfSessionResult(
+                    pfd = initialPfd,
+                    renderer = renderer,
+                    sessionKey = sessionKey,
+                    summary = null,
+                    documentOrientation = documentOrientation,
+                    initialPage = initialPage,
+                    pdfBytesLoader = pdfBytesLoader,
+                    tempBackingFile = null,
+                    persistDiskPages = true
+                )
+            }
+            if (direct.isSuccess) return direct.getOrThrow()
+
+            runCatching { initialPfd.close() }
+            val err = direct.exceptionOrNull()
+            if (err !is SecurityException) {
+                return ParsedDocument.Error("Could not render PDF: ${err?.localizedMessage ?: "Invalid PDF"}")
+            }
+        } else {
+            runCatching { initialPfd.close() }
+        }
+
+        // Encrypted PDF path: try pure-Kotlin PdfDecryptor first (supports API 28-36 & vector text extraction)
+        val rawBytes = runCatching { pdfBytesLoader.invoke() }.getOrNull()
+        if (rawBytes != null) {
+            when (val dec = PdfDecryptor.decrypt(rawBytes, password)) {
+                is PdfDecryptResult.Decrypted -> {
+                    val tmpFile = createTempDecryptedPdfFile("decrypted_pdf")
+                    val wrote = runCatching {
+                        tmpFile.writeBytes(dec.bytes)
+                        tmpFile.exists() && tmpFile.length() > 0L
+                    }.getOrDefault(false)
+                    if (!wrote) {
+                        runCatching { tmpFile.delete() }
+                        return ParsedDocument.Error("Could not prepare unlocked PDF for viewing.")
+                    }
+                    val tmpPfd = runCatching {
+                        ParcelFileDescriptor.open(tmpFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                    }.getOrElse {
+                        runCatching { tmpFile.delete() }
+                        return ParsedDocument.Error("Could not open unlocked PDF.")
+                    }
+                    return openPdfFromPfd(
+                        pfd = tmpPfd,
+                        sessionKey = "${sessionKey}_sec",
+                        summary = null,
+                        documentOrientation = documentOrientation,
+                        initialPage = initialPage,
+                        pdfBytesLoader = { dec.bytes },
+                        tempBackingFile = tmpFile,
+                        persistDiskPages = false
+                    )
+                }
+                is PdfDecryptResult.PasswordRequired -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        val nativeRes = tryOpenPdfNativeApi35(
+                            reopenPfdProvider = reopenPfdProvider,
+                            sessionKey = sessionKey,
+                            documentOrientation = documentOrientation,
+                            initialPage = initialPage,
+                            password = ""
+                        )
+                        if (nativeRes is ParsedDocument.Pdf) return nativeRes
+                    }
+                    return ParsedDocument.PasswordRequired(DocType.PDF, isIncorrectPassword = false)
+                }
+                is PdfDecryptResult.IncorrectPassword -> {
+                    return ParsedDocument.PasswordRequired(DocType.PDF, isIncorrectPassword = true)
+                }
+                is PdfDecryptResult.NotEncrypted -> {
+                    val reopen = reopenPfdProvider() ?: return ParsedDocument.Error("Cannot reopen PDF file.")
+                    return openPdfFromPfd(
+                        pfd = reopen,
+                        sessionKey = sessionKey,
+                        summary = null,
+                        documentOrientation = documentOrientation,
+                        initialPage = initialPage,
+                        pdfBytesLoader = pdfBytesLoader
+                    )
+                }
+                is PdfDecryptResult.Unsupported -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        val nativeRes = tryOpenPdfNativeApi35(
+                            reopenPfdProvider = reopenPfdProvider,
+                            sessionKey = sessionKey,
+                            documentOrientation = documentOrientation,
+                            initialPage = initialPage,
+                            password = password ?: ""
+                        )
+                        if (nativeRes != null) return nativeRes
+                    }
+                    return ParsedDocument.Error(dec.message)
+                }
+            }
+        }
+
+        // Large PDF (>48 MB) fallback on Android 15+ using native PdfRenderer LoadParams
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val nativeRes = tryOpenPdfNativeApi35(
+                reopenPfdProvider = reopenPfdProvider,
+                sessionKey = sessionKey,
+                documentOrientation = documentOrientation,
+                initialPage = initialPage,
+                password = password ?: ""
+            )
+            if (nativeRes != null) return nativeRes
+        }
+        return if (password == null) {
+            ParsedDocument.PasswordRequired(DocType.PDF, isIncorrectPassword = false)
+        } else {
+            ParsedDocument.Error("Encrypted PDF exceeds 48 MB offline unlock limit.")
+        }
+    }
+
+    @RequiresApi(35)
+    private fun tryOpenPdfNativeApi35(
+        reopenPfdProvider: () -> ParcelFileDescriptor?,
+        sessionKey: String,
+        documentOrientation: DocumentViewOrientation,
+        initialPage: Int,
+        password: String
+    ): ParsedDocument? {
+        val pfd = reopenPfdProvider() ?: return null
+        return try {
+            val renderer = Api35PdfRendererHelper.createRenderer(pfd, password)
+            buildPdfSessionResult(
+                pfd = pfd,
+                renderer = renderer,
+                sessionKey = "${sessionKey}_sec",
+                summary = null,
+                documentOrientation = documentOrientation,
+                initialPage = initialPage,
+                pdfBytesLoader = null,
+                tempBackingFile = null,
+                persistDiskPages = false
+            )
+        } catch (_: SecurityException) {
+            runCatching { pfd.close() }
+            ParsedDocument.PasswordRequired(
+                docType = DocType.PDF,
+                isIncorrectPassword = password.isNotEmpty()
+            )
+        } catch (_: Throwable) {
+            runCatching { pfd.close() }
+            null
+        }
+    }
+
     private fun openConvertedPdf(
         pdfFile: File,
         sessionKey: String,
-        summary: OfficeContentSummary?
+        summary: OfficeContentSummary?,
+        tempBackingFile: File? = null,
+        persistDiskPages: Boolean = true
     ): ParsedDocument {
         val pfd = runCatching {
             ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
         }.getOrElse { err ->
+            tempBackingFile?.delete()
             return ParsedDocument.Error("Cannot open rendered PDF: ${err.localizedMessage ?: "I/O error"}")
         }
         return openPdfFromPfd(
@@ -559,7 +774,9 @@ class DocumentParser(private val context: Context) {
                         pdfFile.readBytes()
                     } else null
                 }.getOrNull()
-            }
+            },
+            tempBackingFile = tempBackingFile,
+            persistDiskPages = persistDiskPages
         )
     }
 
@@ -569,52 +786,81 @@ class DocumentParser(private val context: Context) {
         summary: OfficeContentSummary?,
         documentOrientation: DocumentViewOrientation,
         initialPage: Int = 0,
-        pdfBytesLoader: (() -> ByteArray?)? = null
+        pdfBytesLoader: (() -> ByteArray?)? = null,
+        tempBackingFile: File? = null,
+        persistDiskPages: Boolean = true
     ): ParsedDocument {
         return runCatching {
             val renderer = PdfRenderer(pfd)
-            if (renderer.pageCount == 0) {
-                renderer.close()
-                pfd.close()
-                ParsedDocument.Error("This PDF document has no pages.")
-            } else {
-                val firstPageInfo = runCatching {
-                    renderer.openPage(0).use { p ->
-                        val naturalLandscape = p.width > p.height
-                        val needsRotate = when (documentOrientation) {
-                            DocumentViewOrientation.AUTO -> false
-                            DocumentViewOrientation.PORTRAIT -> p.width > p.height
-                            DocumentViewOrientation.LANDSCAPE -> p.width < p.height
-                        }
-                        val postW = if (needsRotate) p.height else p.width
-                        val postH = if (needsRotate) p.width else p.height
-                        val aspect = if (postH > 0) (postW.toFloat() / postH.toFloat()).coerceIn(0.35f, 3.0f) else 0.707f
-                        naturalLandscape to aspect
-                    }
-                }.getOrDefault(false to 0.707f)
-                ParsedDocument.Pdf(
-                    session = PdfDocumentSession(
-                        docKey = sessionKey,
-                        pfd = pfd,
-                        renderer = renderer,
-                        cacheManager = cacheManager,
-                        viewOrientation = documentOrientation,
-                        isFirstPageNaturallyLandscape = firstPageInfo.first,
-                        firstPageAspectRatio = firstPageInfo.second,
-                        pdfBytesLoader = pdfBytesLoader
-                    ),
-                    summary = summary?.copy(unitCount = renderer.pageCount),
-                    initialPage = initialPage.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
-                )
-            }
+            buildPdfSessionResult(
+                pfd = pfd,
+                renderer = renderer,
+                sessionKey = sessionKey,
+                summary = summary,
+                documentOrientation = documentOrientation,
+                initialPage = initialPage,
+                pdfBytesLoader = pdfBytesLoader,
+                tempBackingFile = tempBackingFile,
+                persistDiskPages = persistDiskPages
+            )
         }.getOrElse { err ->
             runCatching { pfd.close() }
+            runCatching { tempBackingFile?.delete() }
             if (err is SecurityException) {
-                ParsedDocument.Error("This PDF is password-protected or encrypted and cannot be unlocked offline.")
+                ParsedDocument.PasswordRequired(DocType.PDF, isIncorrectPassword = false)
             } else {
                 ParsedDocument.Error("Could not render PDF: ${err.localizedMessage ?: "Invalid PDF"}")
             }
         }
+    }
+
+    private fun buildPdfSessionResult(
+        pfd: ParcelFileDescriptor,
+        renderer: PdfRenderer,
+        sessionKey: String,
+        summary: OfficeContentSummary?,
+        documentOrientation: DocumentViewOrientation,
+        initialPage: Int,
+        pdfBytesLoader: (() -> ByteArray?)?,
+        tempBackingFile: File?,
+        persistDiskPages: Boolean
+    ): ParsedDocument {
+        if (renderer.pageCount == 0) {
+            renderer.close()
+            pfd.close()
+            tempBackingFile?.delete()
+            return ParsedDocument.Error("This PDF document has no pages.")
+        }
+        val firstPageInfo = runCatching {
+            renderer.openPage(0).use { p ->
+                val naturalLandscape = p.width > p.height
+                val needsRotate = when (documentOrientation) {
+                    DocumentViewOrientation.AUTO -> false
+                    DocumentViewOrientation.PORTRAIT -> p.width > p.height
+                    DocumentViewOrientation.LANDSCAPE -> p.width < p.height
+                }
+                val postW = if (needsRotate) p.height else p.width
+                val postH = if (needsRotate) p.width else p.height
+                val aspect = if (postH > 0) (postW.toFloat() / postH.toFloat()).coerceIn(0.35f, 3.0f) else 0.707f
+                naturalLandscape to aspect
+            }
+        }.getOrDefault(false to 0.707f)
+        return ParsedDocument.Pdf(
+            session = PdfDocumentSession(
+                docKey = sessionKey,
+                pfd = pfd,
+                renderer = renderer,
+                cacheManager = cacheManager,
+                viewOrientation = documentOrientation,
+                isFirstPageNaturallyLandscape = firstPageInfo.first,
+                firstPageAspectRatio = firstPageInfo.second,
+                pdfBytesLoader = pdfBytesLoader,
+                tempBackingFile = tempBackingFile,
+                persistDiskPages = persistDiskPages
+            ),
+            summary = summary?.copy(unitCount = renderer.pageCount),
+            initialPage = initialPage.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+        )
     }
 
     private fun isZipArchive(bytes: ByteArray): Boolean = bytes.size >= 4 &&
@@ -648,7 +894,8 @@ class DocumentParser(private val context: Context) {
         doc: DocumentItem,
         settings: AppSettings,
         renderFormat: OfficeRenderFormat,
-        documentOrientation: DocumentViewOrientation
+        documentOrientation: DocumentViewOrientation,
+        password: String? = null
     ): ParsedDocument {
         val orientSuffix = orientationSuffix(documentOrientation)
         val fontSizeKey = settings.docxFontSizeSp.toInt().coerceIn(11, 24)
@@ -662,25 +909,53 @@ class DocumentParser(private val context: Context) {
         val origSumVariant = "${sumVariant}_orig_a4"
         val accessible = isSourceAccessible(doc)
 
-        if (renderFormat == OfficeRenderFormat.PDF) {
-            findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
-        } else {
-            findCachedOriginal<ParsedDocument.Word>(doc, accessible, origVariantTag, origSumVariant) {
-                it.summary
-            }?.let { return it }
+        if (password == null) {
+            if (renderFormat == OfficeRenderFormat.PDF) {
+                findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
+            } else {
+                findCachedOriginal<ParsedDocument.Word>(doc, accessible, origVariantTag, origSumVariant) {
+                    it.summary
+                }?.let { return it }
+            }
         }
 
         val bytes = readBytesBounded(doc)
             ?: return ParsedDocument.Error("Cannot read document file.")
 
+        var wasEncrypted = false
         val docData = if (bytes.isEmpty()) {
             WordDocumentData(listOf(WordBlock("(Empty document)")))
         } else {
-            val parsed = when {
-                isZipArchive(bytes) || doc.extension in setOf("docx", "docm", "dotx") ->
-                    OoxmlDocumentParser.parseDocxWithLayout(bytes)
-                doc.extension == "rtf" || isRtfHeader(bytes) -> parseRtfWithLayout(bytes)
-                else -> LegacyOfficeBinaryParser.parseLegacyDocWithLayout(bytes, doc.name)
+            val decrypted = OfficeDecryptor.decryptOoxmlOrLegacy(bytes, DocType.DOC, password)
+            val parsed = when (decrypted) {
+                is OfficeDecryptResult.PasswordRequired ->
+                    return ParsedDocument.PasswordRequired(DocType.DOC, isIncorrectPassword = false)
+                is OfficeDecryptResult.IncorrectPassword ->
+                    return ParsedDocument.PasswordRequired(DocType.DOC, isIncorrectPassword = true)
+                is OfficeDecryptResult.Unsupported ->
+                    return ParsedDocument.Error(decrypted.message)
+                is OfficeDecryptResult.DecryptedOoxml -> {
+                    wasEncrypted = true
+                    OoxmlDocumentParser.parseDocxWithLayout(decrypted.zipBytes)
+                }
+                is OfficeDecryptResult.DecryptedLegacyWord -> {
+                    wasEncrypted = true
+                    LegacyOfficeBinaryParser.parseDecryptedLegacyWord(
+                        wordDoc = decrypted.wordDocStream,
+                        tableStream = decrypted.tableStream,
+                        fileName = doc.name
+                    )
+                }
+                is OfficeDecryptResult.DecryptedLegacyExcel -> {
+                    wasEncrypted = true
+                    WordDocumentData(listOf(WordBlock("Unsupported Excel stream in Word document.")))
+                }
+                is OfficeDecryptResult.NotEncrypted -> when {
+                    isZipArchive(bytes) || doc.extension in setOf("docx", "docm", "dotx") ->
+                        OoxmlDocumentParser.parseDocxWithLayout(bytes)
+                    doc.extension == "rtf" || isRtfHeader(bytes) -> parseRtfWithLayout(bytes)
+                    else -> LegacyOfficeBinaryParser.parseLegacyDocWithLayout(bytes, doc.name)
+                }
             }
             if (parsed.blocks.isEmpty()) {
                 parsed.copy(blocks = listOf(WordBlock("No readable content found in ${doc.name}.")))
@@ -689,41 +964,56 @@ class DocumentParser(private val context: Context) {
             }
         }
 
+        val isSensitive = wasEncrypted || password != null
         val detectedLayout = docData.layout
         if (renderFormat == OfficeRenderFormat.ORIGINAL) {
             val origLayout = OfficeLayoutResolver.withA4Default(detectedLayout, documentOrientation)
             val origPages = paginateWordBlocks(docData.blocks, origLayout, settings.docxFontSizeSp)
             val origSummary = buildWordSummary(docData.blocks, detectedLayout, origLayout, origPages.size)
-            cacheManager.saveDiskSummary(doc, origSummary, origSumVariant)
+            if (!isSensitive) {
+                cacheManager.saveDiskSummary(doc, origSummary, origSumVariant)
+            }
             return ParsedDocument.Word(pages = origPages, layout = origLayout, summary = origSummary).also {
-                cacheManager.saveDiskParsed(doc, it, origVariantTag)
+                if (!isSensitive) {
+                    cacheManager.saveDiskParsed(doc, it, origVariantTag)
+                }
             }
         }
 
         val effectiveLayout = OfficeLayoutResolver.applyOrientation(detectedLayout, documentOrientation)
         val pages = paginateWordBlocks(docData.blocks, effectiveLayout, settings.docxFontSizeSp)
         val summary = buildWordSummary(docData.blocks, detectedLayout, effectiveLayout, pages.size)
-        cacheManager.saveDiskSummary(doc, summary, sumVariant)
         val wordParsed = ParsedDocument.Word(pages = pages, layout = effectiveLayout, summary = summary)
-        cacheManager.putMemoryParsed(doc, wordParsed, variantTag)
 
-        if (cachedPdf.isFile && cachedPdf.length() > 0L) {
-            cachedPdf.setLastModified(System.currentTimeMillis())
-            return openConvertedPdf(cachedPdf, sessionKey, summary)
+        if (!isSensitive) {
+            cacheManager.saveDiskSummary(doc, summary, sumVariant)
+            cacheManager.putMemoryParsed(doc, wordParsed, variantTag)
+            if (cachedPdf.isFile && cachedPdf.length() > 0L) {
+                cachedPdf.setLastModified(System.currentTimeMillis())
+                return openConvertedPdf(cachedPdf, sessionKey, summary)
+            }
         }
 
+        val targetPdf = if (isSensitive) createTempDecryptedPdfFile("decrypted_doc") else cachedPdf
         val ok = OfficeAndXmlToPdfConverter.convertWordToPdf(
             blocks = docData.blocks,
             baseFontSizeSp = settings.docxFontSizeSp,
-            outputFile = cachedPdf,
+            outputFile = targetPdf,
             layout = effectiveLayout,
             defaultLineSpacing = settings.docxLineSpacing,
             justifyBodyText = settings.docxJustifyText
         )
         return if (ok) {
-            openConvertedPdf(cachedPdf, sessionKey, summary)
+            openConvertedPdf(
+                pdfFile = targetPdf,
+                sessionKey = if (isSensitive) "${sessionKey}_sec" else sessionKey,
+                summary = summary,
+                tempBackingFile = if (isSensitive) targetPdf else null,
+                persistDiskPages = !isSensitive
+            )
         } else {
-            cacheManager.saveDiskParsed(doc, wordParsed, variantTag)
+            if (isSensitive) runCatching { targetPdf.delete() }
+            else cacheManager.saveDiskParsed(doc, wordParsed, variantTag)
             wordParsed
         }
     }
@@ -865,7 +1155,8 @@ class DocumentParser(private val context: Context) {
         doc: DocumentItem,
         settings: AppSettings,
         renderFormat: OfficeRenderFormat,
-        documentOrientation: DocumentViewOrientation
+        documentOrientation: DocumentViewOrientation,
+        password: String? = null
     ): ParsedDocument {
         val orientSuffix = orientationSuffix(documentOrientation)
         val notesFlag = if (settings.showPptSpeakerNotes) 1 else 0
@@ -879,27 +1170,48 @@ class DocumentParser(private val context: Context) {
         val origSumVariant = "${sumVariant}_orig_a4"
         val accessible = isSourceAccessible(doc)
 
-        if (renderFormat == OfficeRenderFormat.PDF) {
-            findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
-        } else {
-            findCachedOriginal<ParsedDocument.Slides>(doc, accessible, origVariantTag, origSumVariant) {
-                it.summary
-            }?.let { return it }
+        if (password == null) {
+            if (renderFormat == OfficeRenderFormat.PDF) {
+                findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
+            } else {
+                findCachedOriginal<ParsedDocument.Slides>(doc, accessible, origVariantTag, origSumVariant) {
+                    it.summary
+                }?.let { return it }
+            }
         }
 
         val bytes = readBytesBounded(doc)
             ?: return ParsedDocument.Error("Cannot read presentation file.")
 
+        var wasEncrypted = false
         val deck = if (bytes.isEmpty()) {
             PresentationDeck(
                 slides = listOf(SlidePage(1, doc.name, listOf("Empty presentation"))),
                 layout = OfficeLayoutResolver.DEFAULT_SLIDE_16_9
             )
         } else {
-            val parsed = if (isZipArchive(bytes) || doc.extension in setOf("pptx", "pptm", "potx", "ppsx")) {
-                OoxmlPresentationParser.parsePptxBytes(bytes)
-            } else {
-                LegacyOfficeBinaryParser.parseLegacyPpt(bytes)
+            val decrypted = OfficeDecryptor.decryptOoxmlOrLegacy(bytes, DocType.PPT, password)
+            val parsed = when (decrypted) {
+                is OfficeDecryptResult.PasswordRequired ->
+                    return ParsedDocument.PasswordRequired(DocType.PPT, isIncorrectPassword = false)
+                is OfficeDecryptResult.IncorrectPassword ->
+                    return ParsedDocument.PasswordRequired(DocType.PPT, isIncorrectPassword = true)
+                is OfficeDecryptResult.Unsupported ->
+                    return ParsedDocument.Error(decrypted.message)
+                is OfficeDecryptResult.DecryptedOoxml -> {
+                    wasEncrypted = true
+                    OoxmlPresentationParser.parsePptxBytes(decrypted.zipBytes)
+                }
+                is OfficeDecryptResult.DecryptedLegacyWord,
+                is OfficeDecryptResult.DecryptedLegacyExcel ->
+                    PresentationDeck(emptyList(), OfficeLayoutResolver.DEFAULT_SLIDE_16_9)
+                is OfficeDecryptResult.NotEncrypted -> {
+                    if (isZipArchive(bytes) || doc.extension in setOf("pptx", "pptm", "potx", "ppsx")) {
+                        OoxmlPresentationParser.parsePptxBytes(bytes)
+                    } else {
+                        LegacyOfficeBinaryParser.parseLegacyPpt(bytes)
+                    }
+                }
             }
             if (parsed.slides.isEmpty()) {
                 parsed.copy(
@@ -916,38 +1228,53 @@ class DocumentParser(private val context: Context) {
             deck.slides.map { it.copy(notes = "") }
         }
 
+        val isSensitive = wasEncrypted || password != null
         val detectedLayout = deck.layout
         if (renderFormat == OfficeRenderFormat.ORIGINAL) {
             val origLayout = OfficeLayoutResolver.withA4Default(detectedLayout, documentOrientation)
             val origSummary = buildSlidesSummary(effectiveSlides, detectedLayout, origLayout)
-            cacheManager.saveDiskSummary(doc, origSummary, origSumVariant)
+            if (!isSensitive) {
+                cacheManager.saveDiskSummary(doc, origSummary, origSumVariant)
+            }
             return ParsedDocument.Slides(slides = effectiveSlides, layout = origLayout, summary = origSummary).also {
-                cacheManager.saveDiskParsed(doc, it, origVariantTag)
+                if (!isSensitive) {
+                    cacheManager.saveDiskParsed(doc, it, origVariantTag)
+                }
             }
         }
 
         val effectiveLayout = OfficeLayoutResolver.applyOrientation(detectedLayout, documentOrientation)
         val summary = buildSlidesSummary(effectiveSlides, detectedLayout, effectiveLayout)
-        cacheManager.saveDiskSummary(doc, summary, sumVariant)
         val slidesParsed = ParsedDocument.Slides(slides = effectiveSlides, layout = effectiveLayout, summary = summary)
-        cacheManager.putMemoryParsed(doc, slidesParsed, variantTag)
 
-        if (cachedPdf.isFile && cachedPdf.length() > 0L) {
-            cachedPdf.setLastModified(System.currentTimeMillis())
-            return openConvertedPdf(cachedPdf, sessionKey, summary)
+        if (!isSensitive) {
+            cacheManager.saveDiskSummary(doc, summary, sumVariant)
+            cacheManager.putMemoryParsed(doc, slidesParsed, variantTag)
+            if (cachedPdf.isFile && cachedPdf.length() > 0L) {
+                cachedPdf.setLastModified(System.currentTimeMillis())
+                return openConvertedPdf(cachedPdf, sessionKey, summary)
+            }
         }
 
+        val targetPdf = if (isSensitive) createTempDecryptedPdfFile("decrypted_ppt") else cachedPdf
         val ok = OfficeAndXmlToPdfConverter.convertSlidesToPdf(
             slides = effectiveSlides,
-            outputFile = cachedPdf,
+            outputFile = targetPdf,
             layout = effectiveLayout,
             baseFontSizeSp = settings.pptFontSizeSp,
             showSlideNumbers = settings.pptShowSlideNumbers
         )
         return if (ok) {
-            openConvertedPdf(cachedPdf, sessionKey, summary)
+            openConvertedPdf(
+                pdfFile = targetPdf,
+                sessionKey = if (isSensitive) "${sessionKey}_sec" else sessionKey,
+                summary = summary,
+                tempBackingFile = if (isSensitive) targetPdf else null,
+                persistDiskPages = !isSensitive
+            )
         } else {
-            cacheManager.saveDiskParsed(doc, slidesParsed, variantTag)
+            if (isSensitive) runCatching { targetPdf.delete() }
+            else cacheManager.saveDiskParsed(doc, slidesParsed, variantTag)
             slidesParsed
         }
     }
@@ -996,7 +1323,8 @@ class DocumentParser(private val context: Context) {
         doc: DocumentItem,
         settings: AppSettings,
         renderFormat: OfficeRenderFormat,
-        documentOrientation: DocumentViewOrientation
+        documentOrientation: DocumentViewOrientation,
+        password: String? = null
     ): ParsedDocument {
         val orientSuffix = orientationSuffix(documentOrientation)
         val fontSizeKey = settings.xlsxFontSizeSp.toInt().coerceIn(11, 22)
@@ -1012,23 +1340,51 @@ class DocumentParser(private val context: Context) {
         val origSumVariant = "${sumVariant}_orig_a4"
         val accessible = isSourceAccessible(doc)
 
-        if (renderFormat == OfficeRenderFormat.PDF) {
-            findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
-        } else {
-            findCachedOriginal<ParsedDocument.Spreadsheet>(doc, accessible, origVariantTag, origSumVariant) {
-                it.summary
-            }?.let { return it }
+        if (password == null) {
+            if (renderFormat == OfficeRenderFormat.PDF) {
+                findCachedPdf(doc, accessible, cachedPdf, sumVariant, sessionKey)?.let { return it }
+            } else {
+                findCachedOriginal<ParsedDocument.Spreadsheet>(doc, accessible, origVariantTag, origSumVariant) {
+                    it.summary
+                }?.let { return it }
+            }
         }
 
         val bytes = readBytesBounded(doc)
             ?: return ParsedDocument.Error("Cannot read spreadsheet file.")
 
+        var wasEncrypted = false
         val workbook = if (bytes.isEmpty()) {
             ExcelWorkbook(listOf(ExcelSheet(name = "Sheet1")))
-        } else if (isZipArchive(bytes) || doc.extension in setOf("xlsx", "xlsm", "xltx", "xltm")) {
-            OoxmlWorkbookParser.parseXlsxBytes(bytes)
         } else {
-            LegacyOfficeBinaryParser.parseLegacyXls(bytes, doc.name)
+            val decrypted = OfficeDecryptor.decryptOoxmlOrLegacy(bytes, DocType.EXCEL, password)
+            when (decrypted) {
+                is OfficeDecryptResult.PasswordRequired ->
+                    return ParsedDocument.PasswordRequired(DocType.EXCEL, isIncorrectPassword = false)
+                is OfficeDecryptResult.IncorrectPassword ->
+                    return ParsedDocument.PasswordRequired(DocType.EXCEL, isIncorrectPassword = true)
+                is OfficeDecryptResult.Unsupported ->
+                    return ParsedDocument.Error(decrypted.message)
+                is OfficeDecryptResult.DecryptedOoxml -> {
+                    wasEncrypted = true
+                    OoxmlWorkbookParser.parseXlsxBytes(decrypted.zipBytes)
+                }
+                is OfficeDecryptResult.DecryptedLegacyExcel -> {
+                    wasEncrypted = true
+                    LegacyOfficeBinaryParser.parseDecryptedLegacyXls(decrypted.workbookStream, doc.name)
+                }
+                is OfficeDecryptResult.DecryptedLegacyWord -> {
+                    wasEncrypted = true
+                    ExcelWorkbook(listOf(ExcelSheet(name = "Sheet1")))
+                }
+                is OfficeDecryptResult.NotEncrypted -> {
+                    if (isZipArchive(bytes) || doc.extension in setOf("xlsx", "xlsm", "xltx", "xltm")) {
+                        OoxmlWorkbookParser.parseXlsxBytes(bytes)
+                    } else {
+                        LegacyOfficeBinaryParser.parseLegacyXls(bytes, doc.name)
+                    }
+                }
+            }
         }
 
         val normalizedWorkbook = if (workbook.sheets.isEmpty()) {
@@ -1050,6 +1406,7 @@ class DocumentParser(private val context: Context) {
             workbook
         }
 
+        val isSensitive = wasEncrypted || password != null
         val detectedLayout = normalizedWorkbook.layout
         if (renderFormat == OfficeRenderFormat.ORIGINAL) {
             val origLayout = OfficeLayoutResolver.withA4Default(detectedLayout, documentOrientation)
@@ -1060,13 +1417,17 @@ class DocumentParser(private val context: Context) {
                 layout = origLayout
             )
             val origSummary = buildExcelSummary(origWorkbook, detectedLayout, origLayout)
-            cacheManager.saveDiskSummary(doc, origSummary, origSumVariant)
+            if (!isSensitive) {
+                cacheManager.saveDiskSummary(doc, origSummary, origSumVariant)
+            }
             return ParsedDocument.Spreadsheet(
                 workbook = origWorkbook,
                 layout = origLayout,
                 summary = origSummary
             ).also {
-                cacheManager.saveDiskParsed(doc, it, origVariantTag)
+                if (!isSensitive) {
+                    cacheManager.saveDiskParsed(doc, it, origVariantTag)
+                }
             }
         }
 
@@ -1084,32 +1445,42 @@ class DocumentParser(private val context: Context) {
         }
         val effectiveLayout = effectiveWorkbook.layout
         val summary = buildExcelSummary(effectiveWorkbook, detectedLayout, effectiveLayout)
-        cacheManager.saveDiskSummary(doc, summary, sumVariant)
         val excelParsed = ParsedDocument.Spreadsheet(
             workbook = effectiveWorkbook,
             layout = effectiveLayout,
             summary = summary
         )
-        cacheManager.putMemoryParsed(doc, excelParsed, variantTag)
 
-        if (cachedPdf.isFile && cachedPdf.length() > 0L) {
-            cachedPdf.setLastModified(System.currentTimeMillis())
-            return openConvertedPdf(cachedPdf, sessionKey, summary)
+        if (!isSensitive) {
+            cacheManager.saveDiskSummary(doc, summary, sumVariant)
+            cacheManager.putMemoryParsed(doc, excelParsed, variantTag)
+            if (cachedPdf.isFile && cachedPdf.length() > 0L) {
+                cachedPdf.setLastModified(System.currentTimeMillis())
+                return openConvertedPdf(cachedPdf, sessionKey, summary)
+            }
         }
 
+        val targetPdf = if (isSensitive) createTempDecryptedPdfFile("decrypted_xlsx") else cachedPdf
         val ok = OfficeAndXmlToPdfConverter.convertExcelToPdf(
             workbook = effectiveWorkbook,
             showGridlines = settings.showExcelGridlines,
             baseFontSizeSp = settings.xlsxFontSizeSp,
-            outputFile = cachedPdf,
+            outputFile = targetPdf,
             wrapCellText = settings.xlsxWrapCellText,
             highlightHeaderRow = settings.xlsxHighlightHeaderRow,
             alternateRowShading = settings.xlsxAlternateRowShading
         )
         return if (ok) {
-            openConvertedPdf(cachedPdf, sessionKey, summary)
+            openConvertedPdf(
+                pdfFile = targetPdf,
+                sessionKey = if (isSensitive) "${sessionKey}_sec" else sessionKey,
+                summary = summary,
+                tempBackingFile = if (isSensitive) targetPdf else null,
+                persistDiskPages = !isSensitive
+            )
         } else {
-            cacheManager.saveDiskParsed(doc, excelParsed, variantTag)
+            if (isSensitive) runCatching { targetPdf.delete() }
+            else cacheManager.saveDiskParsed(doc, excelParsed, variantTag)
             excelParsed
         }
     }

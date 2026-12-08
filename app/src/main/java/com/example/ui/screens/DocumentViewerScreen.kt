@@ -37,10 +37,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -61,13 +63,18 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,6 +93,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -98,10 +107,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -242,13 +256,17 @@ fun DocumentViewerScreen(
         null
     }
 
-    val parseKey = when (currentDoc.type) {
+    var documentPassword by remember(document.id) { mutableStateOf<String?>(null) }
+    var passwordAttemptNonce by remember(document.id) { mutableIntStateOf(0) }
+
+    val baseParseKey = when (currentDoc.type) {
         DocType.DOC -> "${currentDoc.id}|${currentDoc.uriString}|${settings.docxFontSizeSp.toInt()}|${(settings.docxLineSpacing * 100f).toInt()}|${settings.docxJustifyText}|${activeRenderFormat.name}|${documentOrientation.name}"
         DocType.EXCEL -> "${currentDoc.id}|${currentDoc.uriString}|${settings.xlsxFontSizeSp.toInt()}|${settings.showExcelGridlines}|${settings.xlsxWrapCellText}|${settings.xlsxHighlightHeaderRow}|${settings.xlsxAlternateRowShading}|${activeRenderFormat.name}|${documentOrientation.name}"
         DocType.PPT -> "${currentDoc.id}|${currentDoc.uriString}|${settings.showPptSpeakerNotes}|${settings.pptFontSizeSp.toInt()}|${settings.pptShowSlideNumbers}|${activeRenderFormat.name}|${documentOrientation.name}"
         DocType.TEXT -> "${currentDoc.id}|${currentDoc.uriString}|${settings.textFontSizeSp.toInt()}|${settings.showLineNumbers}|${settings.textWordWrap}|${settings.textMonospace}|${settings.textTabSize}|${(settings.textLineSpacing * 100f).toInt()}|${settings.textLinesPerPage}|${activeRenderFormat.name}|${documentOrientation.name}"
         DocType.PDF -> "${currentDoc.id}|${currentDoc.uriString}|${documentOrientation.name}|${settings.pdfRememberLastPage}"
     }
+    val parseKey = "$baseParseKey|$passwordAttemptNonce"
 
     LaunchedEffect(parseKey) {
         parsedDoc = null
@@ -257,7 +275,8 @@ fun DocumentViewerScreen(
             doc = currentDoc,
             settings = settings,
             renderFormatOverride = activeRenderFormat,
-            documentOrientation = documentOrientation
+            documentOrientation = documentOrientation,
+            password = documentPassword
         )
     }
 
@@ -291,7 +310,9 @@ fun DocumentViewerScreen(
         hasOpenOverlay,
         uiInteractionNonce
     ) {
-        val loaded = parsedDoc != null && parsedDoc !is ParsedDocument.Error
+        val loaded = parsedDoc != null &&
+            parsedDoc !is ParsedDocument.Error &&
+            parsedDoc !is ParsedDocument.PasswordRequired
         if (settings.autoHideReaderUi && isReaderUiVisible && loaded && !hasOpenOverlay) {
             delay(3000L)
             isReaderUiVisible = false
@@ -418,6 +439,7 @@ fun DocumentViewerScreen(
                 contentKey = { doc ->
                     when (doc) {
                         null -> "loading"
+                        is ParsedDocument.PasswordRequired -> "locked_${currentDoc.id}_${doc.isIncorrectPassword}"
                         is ParsedDocument.Error -> "error_${doc.message}"
                         is ParsedDocument.Pdf -> "pdf_${currentDoc.id}_${activeRenderFormat.name}_${documentOrientation.name}"
                         is ParsedDocument.Word -> "word_${currentDoc.id}_${documentOrientation.name}"
@@ -444,6 +466,20 @@ fun DocumentViewerScreen(
                                 )
                             }
                         }
+                    }
+                    is ParsedDocument.PasswordRequired -> {
+                        PasswordUnlockPane(
+                            docName = currentDoc.name,
+                            accentColor = viewerAccentColor,
+                            isIncorrectPassword = doc.isIncorrectPassword,
+                            attemptNonce = passwordAttemptNonce,
+                            topClearance = topBarReserve,
+                            onSubmitPassword = { enteredPw ->
+                                documentPassword = enteredPw
+                                passwordAttemptNonce++
+                            },
+                            onCancel = onBack
+                        )
                     }
                     is ParsedDocument.Error -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -957,6 +993,188 @@ fun DocumentViewerScreen(
                 uiInteractionNonce++
             }
         )
+    }
+}
+
+@Composable
+private fun PasswordUnlockPane(
+    docName: String,
+    accentColor: Color,
+    isIncorrectPassword: Boolean,
+    attemptNonce: Int,
+    topClearance: Dp,
+    onSubmitPassword: (String) -> Unit,
+    onCancel: () -> Unit
+) {
+    var passwordInput by remember(docName) { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var editedSinceError by remember(attemptNonce) { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val badgeColors = AppIcons.styledColors(accentColor)
+    val showError = isIncorrectPassword && !editedSinceError
+
+    LaunchedEffect(Unit) {
+        delay(120L)
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = topClearance + 16.dp, bottom = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 4.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+                .testTag("password_unlock_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = badgeColors.background,
+                    border = BorderStroke(1.dp, badgeColors.icon.copy(alpha = 0.20f)),
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.lock(),
+                            contentDescription = stringResource(R.string.cd_locked_document),
+                            tint = badgeColors.icon,
+                            modifier = Modifier.size(AppIcons.scaledSize(28.dp))
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.locked_document_title),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = stringResource(R.string.locked_document_subtitle, docName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                OutlinedTextField(
+                    value = passwordInput,
+                    onValueChange = {
+                        passwordInput = it
+                        editedSinceError = true
+                    },
+                    label = { Text(stringResource(R.string.password_field_label)) },
+                    singleLine = true,
+                    isError = showError,
+                    supportingText = if (showError) {
+                        {
+                            Text(
+                                text = stringResource(R.string.password_incorrect_error),
+                                modifier = Modifier.testTag("password_error_text")
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (passwordInput.isNotEmpty()) {
+                                keyboardController?.hide()
+                                onSubmitPassword(passwordInput)
+                            }
+                        }
+                    ),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.testTag("password_visibility_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) {
+                                    AppIcons.visibilityOff()
+                                } else {
+                                    AppIcons.visibility()
+                                },
+                                contentDescription = stringResource(
+                                    if (passwordVisible) R.string.cd_hide_password else R.string.cd_show_password
+                                )
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("password_input_field")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            onCancel()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("unlock_cancel_button")
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            onSubmitPassword(passwordInput)
+                        },
+                        enabled = passwordInput.isNotEmpty(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("unlock_document_button")
+                    ) {
+                        Text(stringResource(R.string.action_unlock))
+                    }
+                }
+            }
+        }
     }
 }
 
