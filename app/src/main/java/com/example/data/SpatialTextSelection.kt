@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.model.DocType
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -59,6 +60,10 @@ data class PageTextResult(
     val source: PageTextSource
 ) {
     val isEmpty: Boolean get() = tokens.isEmpty() && fullText.isBlank()
+}
+
+object ReaderSelectionPolicy {
+    fun isTextSelectionEnabled(docType: DocType): Boolean = docType == DocType.PDF
 }
 
 object SpatialTextSelectionMath {

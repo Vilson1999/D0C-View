@@ -136,6 +136,7 @@ fun OfficeOriginalWordPaperCard(
     lineSpacingMult: Float = 1.4f,
     justifyBodyText: Boolean = false,
     darkPaper: Boolean = false,
+    enableTextSelection: Boolean = false,
     onSelectionActiveChanged: (Boolean) -> Unit = {},
     onFeedbackMessage: (String) -> Unit = {}
 ) {
@@ -171,6 +172,7 @@ fun OfficeOriginalWordPaperCard(
         ) {
             CustomSelectAndCopyContainer(
                 allTextFallback = { DocumentTextExtractor.extractWordPageText(page) },
+                enabled = enableTextSelection,
                 onSelectionActiveChanged = onSelectionActiveChanged,
                 onFeedbackMessage = onFeedbackMessage,
                 modifier = Modifier.fillMaxWidth()
@@ -223,6 +225,7 @@ fun OfficeOriginalSlideCard(
     showNotes: Boolean = true,
     baseFontSizeSp: Float = 15f,
     showSlideNumbers: Boolean = true,
+    enableTextSelection: Boolean = false,
     onSelectionActiveChanged: (Boolean) -> Unit = {},
     onFeedbackMessage: (String) -> Unit = {}
 ) {
@@ -238,6 +241,7 @@ fun OfficeOriginalSlideCard(
 
     CustomSelectAndCopyContainer(
         allTextFallback = { DocumentTextExtractor.extractSlideText(slide, includeNotes = showNotes) },
+        enabled = enableTextSelection,
         onSelectionActiveChanged = onSelectionActiveChanged,
         onFeedbackMessage = onFeedbackMessage,
         modifier = Modifier
@@ -797,6 +801,7 @@ fun OfficeOriginalExcelContent(
     wrapCellText: Boolean = true,
     highlightHeaderRow: Boolean = true,
     alternateRowShading: Boolean = true,
+    enableTextSelection: Boolean = false,
     onFeedbackMessage: (String) -> Unit = {}
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
@@ -965,6 +970,7 @@ fun OfficeOriginalExcelContent(
                         ) {
                             CustomSelectAndCopyContainer(
                                 allTextFallback = { DocumentTextExtractor.extractExcelSheetText(sheet) },
+                                enabled = enableTextSelection,
                                 onSelectionActiveChanged = { active ->
                                     zoomState.setSelectionActive(active)
                                 },

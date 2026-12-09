@@ -129,6 +129,7 @@ import com.example.data.OfficePageLayout
 import com.example.data.ParsedDocument
 import com.example.data.PdfDocumentSession
 import com.example.data.PdfRenderQualityPolicy
+import com.example.data.ReaderSelectionPolicy
 import com.example.model.AppSettings
 import com.example.model.DocType
 import com.example.model.DocumentItem
@@ -451,6 +452,7 @@ fun DocumentViewerScreen(
                 transitionSpec = { AppMotion.smoothRevealTransform(animationsEnabled) },
                 label = "documentContentReveal"
             ) { doc ->
+                val enableTextSelection = ReaderSelectionPolicy.isTextSelectionEnabled(currentDoc.type)
                 when (doc) {
                     null -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -524,6 +526,7 @@ fun DocumentViewerScreen(
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
                         onToggleUi = toggleReaderUi,
+                        enableTextSelection = enableTextSelection,
                         onFeedbackMessage = { feedbackMessage = it }
                     )
                     is ParsedDocument.Word -> PagedOrContinuousViewer(
@@ -565,6 +568,7 @@ fun DocumentViewerScreen(
                                     lineSpacingMult = settings.docxLineSpacing,
                                     justifyBodyText = settings.docxJustifyText,
                                     darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme,
+                                    enableTextSelection = enableTextSelection,
                                     onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
                                     onFeedbackMessage = { feedbackMessage = it }
                                 )
@@ -578,6 +582,7 @@ fun DocumentViewerScreen(
                                 lineSpacingMult = settings.docxLineSpacing,
                                 justifyBodyText = settings.docxJustifyText,
                                 darkPaper = settings.docxDarkPaperInDarkMode && isDarkTheme,
+                                enableTextSelection = enableTextSelection,
                                 onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
                                 onFeedbackMessage = { feedbackMessage = it }
                             )
@@ -623,6 +628,7 @@ fun DocumentViewerScreen(
                                     showNotes = settings.showPptSpeakerNotes,
                                     baseFontSizeSp = settings.pptFontSizeSp,
                                     showSlideNumbers = settings.pptShowSlideNumbers,
+                                    enableTextSelection = enableTextSelection,
                                     onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
                                     onFeedbackMessage = { feedbackMessage = it }
                                 )
@@ -637,6 +643,7 @@ fun DocumentViewerScreen(
                                 showNotes = settings.showPptSpeakerNotes,
                                 baseFontSizeSp = settings.pptFontSizeSp,
                                 showSlideNumbers = settings.pptShowSlideNumbers,
+                                enableTextSelection = enableTextSelection,
                                 onSelectionActiveChanged = { readerZoomState.setSelectionActive(it) },
                                 onFeedbackMessage = { feedbackMessage = it }
                             )
@@ -658,6 +665,7 @@ fun DocumentViewerScreen(
                         wrapCellText = settings.xlsxWrapCellText,
                         highlightHeaderRow = settings.xlsxHighlightHeaderRow,
                         alternateRowShading = settings.xlsxAlternateRowShading,
+                        enableTextSelection = enableTextSelection,
                         onFeedbackMessage = { feedbackMessage = it }
                     )
                     is ParsedDocument.PlainText -> PlainTextViewerContent(
@@ -680,6 +688,7 @@ fun DocumentViewerScreen(
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
                         onToggleUi = toggleReaderUi,
+                        enableTextSelection = enableTextSelection,
                         onFeedbackMessage = { feedbackMessage = it }
                     )
                 }
@@ -1414,6 +1423,7 @@ private fun PdfViewerContent(
     zoomState: ReaderZoomState,
     onZoomInteraction: () -> Unit,
     onToggleUi: () -> Unit,
+    enableTextSelection: Boolean = true,
     onFeedbackMessage: (String) -> Unit
 ) {
     val pageIndices = remember(session) { (0 until session.pageCount).toList() }
@@ -1449,6 +1459,7 @@ private fun PdfViewerContent(
                     topClearance = topClearance,
                     bottomClearance = bottomClearance,
                     zoomState = zoomState,
+                    enableTextSelection = enableTextSelection,
                     onFeedbackMessage = onFeedbackMessage
                 )
             },
@@ -1460,6 +1471,7 @@ private fun PdfViewerContent(
                     invertInDark = invertInDark,
                     fitToViewportBounds = false,
                     zoomState = zoomState,
+                    enableTextSelection = enableTextSelection,
                     onFeedbackMessage = onFeedbackMessage
                 )
             }
@@ -1476,6 +1488,7 @@ private fun FittedPdfPageCard(
     topClearance: Dp,
     bottomClearance: Dp,
     zoomState: ReaderZoomState,
+    enableTextSelection: Boolean = true,
     onFeedbackMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1500,6 +1513,7 @@ private fun FittedPdfPageCard(
             maxContainerHeight = maxHeight,
             fitToViewportBounds = true,
             zoomState = zoomState,
+            enableTextSelection = enableTextSelection,
             onFeedbackMessage = onFeedbackMessage
         )
     }
@@ -1527,6 +1541,7 @@ private fun PdfPageBitmapCard(
     zoomState: ReaderZoomState,
     onFeedbackMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    enableTextSelection: Boolean = true,
     maxContainerWidth: Dp = Dp.Unspecified,
     maxContainerHeight: Dp = Dp.Unspecified,
     fitToViewportBounds: Boolean = false
@@ -1587,15 +1602,17 @@ private fun PdfPageBitmapCard(
                     colorFilter = if (invertInDark) PdfInvertColorFilter else null,
                     modifier = Modifier.fillMaxSize()
                 )
-                PdfPageTextSelectionLayer(
-                    session = session,
-                    pageIndex = pageIndex,
-                    isReady = true,
-                    onSelectionActiveChanged = { zoomState.setSelectionActive(it) },
-                    onHandleDraggingChanged = { zoomState.setSelectionDragging(it) },
-                    onFeedbackMessage = onFeedbackMessage,
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (enableTextSelection) {
+                    PdfPageTextSelectionLayer(
+                        session = session,
+                        pageIndex = pageIndex,
+                        isReady = true,
+                        onSelectionActiveChanged = { zoomState.setSelectionActive(it) },
+                        onHandleDraggingChanged = { zoomState.setSelectionDragging(it) },
+                        onFeedbackMessage = onFeedbackMessage,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         } else {
             Box(
@@ -1629,6 +1646,7 @@ private fun PlainTextViewerContent(
     zoomState: ReaderZoomState,
     onZoomInteraction: () -> Unit,
     onToggleUi: () -> Unit,
+    enableTextSelection: Boolean = false,
     onFeedbackMessage: (String) -> Unit
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
@@ -1691,6 +1709,7 @@ private fun PlainTextViewerContent(
                         ) {
                             CustomSelectAndCopyContainer(
                                 allTextFallback = { DocumentTextExtractor.extractPlainTextPage(pageLines) },
+                                enabled = enableTextSelection,
                                 onSelectionActiveChanged = { zoomState.setSelectionActive(it) },
                                 onFeedbackMessage = onFeedbackMessage,
                                 modifier = Modifier.fillMaxSize()
@@ -1756,6 +1775,7 @@ private fun PlainTextViewerContent(
                 ) {
                     CustomSelectAndCopyContainer(
                         allTextFallback = { fullText },
+                        enabled = enableTextSelection,
                         onSelectionActiveChanged = { zoomState.setSelectionActive(it) },
                         onFeedbackMessage = onFeedbackMessage,
                         modifier = Modifier.fillMaxSize()

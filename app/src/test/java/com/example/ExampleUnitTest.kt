@@ -30,6 +30,7 @@ import com.example.data.PdfDecryptor
 import com.example.data.PdfPageTextReader
 import com.example.data.PdfRenderQualityPolicy
 import com.example.data.PdfTextStreamExtractor
+import com.example.data.ReaderSelectionPolicy
 import com.example.data.SlidePage
 import com.example.data.SpatialTextSelectionMath
 import com.example.data.WordBlock
@@ -3056,5 +3057,14 @@ class ExampleUnitTest {
         assertEquals("Locked", parsedLegacyXls.sheets[0].name)
         assertEquals("SecretValue", parsedLegacyXls.sheets[0].rows[0].cells[0].text)
         assertEquals("42", parsedLegacyXls.sheets[0].rows[0].cells[1].text)
+    }
+
+    @Test
+    fun readerSelectionPolicy_enablesLongPressSelectionOnlyForPdfDocuments() {
+        assertTrue(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.PDF))
+        assertFalse(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.DOC))
+        assertFalse(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.EXCEL))
+        assertFalse(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.PPT))
+        assertFalse(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.TEXT))
     }
 }

@@ -719,11 +719,19 @@ private class CopySelectAllTextToolbarState : TextToolbar {
 @Composable
 fun CustomSelectAndCopyContainer(
     allTextFallback: () -> String,
+    enabled: Boolean = true,
     onSelectionActiveChanged: (Boolean) -> Unit = {},
     onFeedbackMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
+    if (!enabled) {
+        Box(modifier = modifier) {
+            content()
+        }
+        return
+    }
+
     val toolbar = remember { CopySelectAllTextToolbarState() }
     val clipboard = LocalClipboardManager.current
     val density = LocalDensity.current
