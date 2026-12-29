@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -536,7 +537,7 @@ object OfficeGraphicPdfRenderer {
             val y = plot.bottom - frac * plot.height()
             canvas.drawLine(plot.left, y, plot.right, y, if (i == 0) axisPaint else gridPaint)
             val tickVal = (maxVal * frac)
-            val tickLabel = if (maxVal >= 10) tickVal.toInt().toString() else String.format("%.1f", tickVal)
+            val tickLabel = if (maxVal >= 10) tickVal.toInt().toString() else String.format(Locale.US, "%.1f", tickVal)
             canvas.drawText(tickLabel, plot.left - 5f, y + 2.5f, tickPaint)
         }
         canvas.drawLine(plot.left, plot.top, plot.left, plot.bottom, axisPaint)

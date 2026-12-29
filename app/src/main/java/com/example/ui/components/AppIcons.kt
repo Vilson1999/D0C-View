@@ -2,112 +2,54 @@ package com.example.ui.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Notes
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Notes
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.CropLandscape
-import androidx.compose.material.icons.filled.CropPortrait
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Slideshow
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material.icons.filled.ViewCarousel
-import androidx.compose.material.icons.filled.ViewStream
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.CropLandscape
-import androidx.compose.material.icons.rounded.CropPortrait
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.DriveFileRenameOutline
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FileOpen
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Print
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Slideshow
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material.icons.rounded.ViewCarousel
-import androidx.compose.material.icons.rounded.ViewStream
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalMaterialIconsEnabled
@@ -162,7 +104,7 @@ object AppIcons {
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.Share else Icons.Filled.Share
 
     @Composable fun screenRotation(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ScreenRotation else Icons.Filled.ScreenRotation
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedScreenRotation else AppExtendedIcons.filledScreenRotation
 
     @Composable fun info(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.Info else Icons.Filled.Info
@@ -171,109 +113,115 @@ object AppIcons {
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.Check else Icons.Filled.Check
 
     @Composable fun sort(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.AutoMirrored.Rounded.Sort else Icons.AutoMirrored.Filled.Sort
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.autoMirroredRoundedSort else AppExtendedIcons.autoMirroredFilledSort
 
     @Composable fun darkMode(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.DarkMode else Icons.Filled.DarkMode
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedDarkMode else AppExtendedIcons.filledDarkMode
 
     @Composable fun lightMode(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.LightMode else Icons.Filled.LightMode
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedLightMode else AppExtendedIcons.filledLightMode
 
     @Composable fun brightnessAuto(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.BrightnessAuto else Icons.Filled.BrightnessAuto
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedBrightnessAuto else AppExtendedIcons.filledBrightnessAuto
 
     @Composable fun selectAll(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.SelectAll else Icons.Filled.SelectAll
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedSelectAll else AppExtendedIcons.filledSelectAll
 
     @Composable fun copy(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ContentCopy else Icons.Filled.ContentCopy
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedContentCopy else AppExtendedIcons.filledContentCopy
 
     @Composable fun viewCarousel(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ViewCarousel else Icons.Filled.ViewCarousel
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedViewCarousel else AppExtendedIcons.filledViewCarousel
 
     @Composable fun viewStream(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ViewStream else Icons.Filled.ViewStream
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedViewStream else AppExtendedIcons.filledViewStream
 
     @Composable fun rename(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.DriveFileRenameOutline else Icons.Filled.DriveFileRenameOutline
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedDriveFileRenameOutline else AppExtendedIcons.filledDriveFileRenameOutline
 
     @Composable fun print(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.Print else Icons.Filled.Print
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedPrint else AppExtendedIcons.filledPrint
 
     @Composable fun delete(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.DeleteOutline else Icons.Filled.Delete
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedDeleteOutline else Icons.Filled.Delete
 
     @Composable fun folder(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.Folder else Icons.Filled.Folder
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedFolder else AppExtendedIcons.filledFolder
 
     @Composable fun folderOpen(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.FolderOpen else Icons.Filled.FolderOpen
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedFolderOpen else AppExtendedIcons.filledFolderOpen
 
     @Composable fun createNewFolder(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.CreateNewFolder else Icons.Filled.CreateNewFolder
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedCreateNewFolder else AppExtendedIcons.filledCreateNewFolder
 
     @Composable fun fileOpen(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.FileOpen else Icons.Filled.FileOpen
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedFileOpen else AppExtendedIcons.filledFileOpen
 
     @Composable fun storage(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.Storage else Icons.Filled.Storage
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedStorage else AppExtendedIcons.filledStorage
 
     @Composable fun palette(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.Palette else Icons.Filled.Palette
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedPalette else AppExtendedIcons.filledPalette
 
     @Composable fun calendarToday(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.CalendarToday else Icons.Filled.CalendarToday
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedCalendarToday else AppExtendedIcons.filledCalendarToday
 
     @Composable fun lock(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.Lock else Icons.Filled.Lock
 
     @Composable fun visibility(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.Visibility else Icons.Filled.Visibility
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedVisibility else AppExtendedIcons.filledVisibility
 
     @Composable fun visibilityOff(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.VisibilityOff else Icons.Filled.VisibilityOff
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedVisibilityOff else AppExtendedIcons.filledVisibilityOff
 
     @Composable fun insertDriveFile(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.AutoMirrored.Rounded.InsertDriveFile else Icons.AutoMirrored.Filled.InsertDriveFile
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.autoMirroredRoundedInsertDriveFile else AppExtendedIcons.autoMirroredFilledInsertDriveFile
 
     @Composable fun errorOutline(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ErrorOutline else Icons.Filled.ErrorOutline
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedErrorOutline else AppExtendedIcons.filledErrorOutline
 
     @Composable fun checkCircle(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.Rounded.CheckCircle else Icons.Filled.CheckCircle
 
     @Composable fun radioButtonUnchecked(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.RadioButtonUnchecked else Icons.Filled.RadioButtonUnchecked
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedRadioButtonUnchecked else AppExtendedIcons.filledRadioButtonUnchecked
 
     @Composable fun cropPortrait(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.CropPortrait else Icons.Filled.CropPortrait
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedCropPortrait else AppExtendedIcons.filledCropPortrait
 
     @Composable fun cropLandscape(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.CropLandscape else Icons.Filled.CropLandscape
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedCropLandscape else AppExtendedIcons.filledCropLandscape
 
     @Composable fun chevronRight(): ImageVector =
         if (LocalMaterialIconsEnabled.current) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Filled.KeyboardArrowRight
 
+    @Composable fun arrowUp(): ImageVector =
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedKeyboardArrowUp else AppExtendedIcons.filledKeyboardArrowUp
+
+    @Composable fun arrowDown(): ImageVector =
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedKeyboardArrowDown else AppExtendedIcons.filledKeyboardArrowDown
+
     @Composable fun pdf(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.PictureAsPdf else Icons.Filled.PictureAsPdf
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedPictureAsPdf else AppExtendedIcons.filledPictureAsPdf
 
     @Composable fun doc(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.Description else Icons.Filled.Description
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedDescription else AppExtendedIcons.filledDescription
 
     @Composable fun excel(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.TableChart else Icons.Filled.TableChart
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedTableChart else AppExtendedIcons.filledTableChart
 
     @Composable fun ppt(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.Slideshow else Icons.Filled.Slideshow
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedSlideshow else AppExtendedIcons.filledSlideshow
 
     @Composable fun textDoc(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.AutoMirrored.Rounded.Notes else Icons.AutoMirrored.Filled.Notes
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.autoMirroredRoundedNotes else AppExtendedIcons.autoMirroredFilledNotes
 
     @Composable fun zoomIn(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ZoomIn else Icons.Filled.ZoomIn
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedZoomIn else AppExtendedIcons.filledZoomIn
 
     @Composable fun zoomOut(): ImageVector =
-        if (LocalMaterialIconsEnabled.current) Icons.Rounded.ZoomOut else Icons.Filled.ZoomOut
+        if (LocalMaterialIconsEnabled.current) AppExtendedIcons.roundedZoomOut else AppExtendedIcons.filledZoomOut
 }
 
 @Composable
@@ -293,27 +241,39 @@ fun TopBarActionButton(
     )
     if (LocalMaterialIconsEnabled.current) {
         val colors = AppIcons.styledColors(accentColor)
-        Surface(
-            onClick = onClick,
-            interactionSource = interactionSource,
-            shape = RoundedCornerShape(cornerRadius),
-            color = colors.background,
-            contentColor = colors.icon,
-            border = BorderStroke(0.8.dp, colors.icon.copy(alpha = 0.18f)),
-            modifier = bounceModifier.size(buttonSize)
+        Box(
+            modifier = bounceModifier
+                .minimumInteractiveComponentSize()
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = false, radius = 22.dp),
+                    role = Role.Button,
+                    onClick = onClick
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(cornerRadius),
+                color = colors.background,
+                contentColor = colors.icon,
+                border = BorderStroke(0.8.dp, colors.icon.copy(alpha = 0.18f)),
+                modifier = Modifier.size(buttonSize)
             ) {
-                content(colors.icon)
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    content(colors.icon)
+                }
             }
         }
     } else {
         IconButton(
             onClick = onClick,
             interactionSource = interactionSource,
-            modifier = bounceModifier.size(buttonSize)
+            modifier = bounceModifier.minimumInteractiveComponentSize()
         ) {
             content(plainTint)
         }

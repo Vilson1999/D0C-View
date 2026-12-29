@@ -560,7 +560,7 @@ object PdfTextStreamExtractor {
                             }
                             "TJ" -> {
                                 if (inTextObject && lastLiteralOrArrayToken is List<*>) {
-                                    val items = lastLiteralOrArrayToken as List<*>
+                                    val items = lastLiteralOrArrayToken
                                     for (item in items) {
                                         when (item) {
                                             is PdfLiteral -> appendDecodedString(item.value, false)

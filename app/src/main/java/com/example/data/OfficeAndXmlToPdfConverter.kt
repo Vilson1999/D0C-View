@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.text.LineBreaker
 import android.os.Build
 import android.text.Layout
 import android.text.SpannableStringBuilder
@@ -1127,8 +1128,8 @@ object OfficeAndXmlToPdfConverter {
             builder.setMaxLines(maxLines.coerceAtLeast(1))
             builder.setEllipsize(TextUtils.TruncateAt.END)
         }
-        if (justify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+        if (justify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setJustificationMode(LineBreaker.JUSTIFICATION_MODE_INTER_WORD)
         }
         return builder.build()
     }
@@ -1150,7 +1151,7 @@ object OfficeAndXmlToPdfConverter {
                 tmp.delete()
                 false
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             runCatching { tmp.delete() }
             false
         } finally {

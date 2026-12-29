@@ -124,6 +124,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DocumentActionsHelper
 import com.example.data.DocumentParser
+import com.example.data.DocumentSearchEngine
+import com.example.data.DocumentSearchMatch
+import com.example.data.DocumentSearchSnapshot
 import com.example.data.DocumentTextExtractor
 import com.example.data.OfficePageLayout
 import com.example.data.ParsedDocument
@@ -142,9 +145,13 @@ import com.example.ui.components.CustomSelectAndCopyContainer
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.DocumentActionDropdownMenu
 import com.example.ui.components.DocumentInfoSheet
+import com.example.ui.components.FindInDocumentBar
+import com.example.ui.components.GoToPageDialog
 import com.example.ui.components.OfficeOriginalExcelContent
 import com.example.ui.components.OfficeOriginalSlideCard
 import com.example.ui.components.OfficeOriginalWordPaperCard
+import com.example.ui.components.PageIndicatorPill
+import com.example.ui.components.PasswordUnlockPane
 import com.example.ui.components.PdfPageTextSelectionLayer
 import com.example.ui.components.ReaderZoomMath
 import com.example.ui.components.ReaderZoomState
@@ -212,6 +219,15 @@ fun DocumentViewerScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
+    var showGoToPageDialog by remember { mutableStateOf(false) }
+    var isFindOpen by remember(document.id) { mutableStateOf(false) }
+    var findQuery by remember(document.id) { mutableStateOf("") }
+    var searchSnapshot by remember(document.id) { mutableStateOf(DocumentSearchSnapshot()) }
+    var activeMatchIndex by remember(document.id) { mutableIntStateOf(0) }
+    var currentPageZeroBased by remember(document.id) { mutableIntStateOf(0) }
+    var jumpTargetPage by remember(document.id) { mutableIntStateOf(0) }
+    var jumpTargetSheet by remember(document.id) { mutableIntStateOf(-1) }
+    var jumpTargetNonce by remember(document.id) { mutableIntStateOf(0) }
     var feedbackMessage by remember(document.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(feedbackMessage) {
@@ -302,8 +318,56 @@ fun DocumentViewerScreen(
         }
     }
 
+    val jumpToMatch: (DocumentSearchMatch) -> Unit = { match ->
+        if (parsedDoc is ParsedDocument.Spreadsheet) {
+            jumpTargetSheet = match.sheetIndex
+        } else {
+            jumpTargetPage = match.pageIndex
+        }
+        jumpTargetNonce++
+        uiInteractionNonce++
+    }
+
+    LaunchedEffect(isFindOpen, findQuery, parsedDoc, settings.showPptSpeakerNotes) {
+        val doc = parsedDoc
+        val trimmed = findQuery.trim()
+        if (!isFindOpen || trimmed.isEmpty() || doc == null ||
+            doc is ParsedDocument.Error || doc is ParsedDocument.PasswordRequired
+        ) {
+            searchSnapshot = DocumentSearchSnapshot()
+            activeMatchIndex = 0
+            return@LaunchedEffect
+        }
+        delay(220L)
+        activeMatchIndex = 0
+        when (doc) {
+            is ParsedDocument.Pdf -> {
+                var jumpedToFirst = false
+                searchSnapshot = DocumentSearchSnapshot(isScanning = true, scannedPages = 0, totalPages = doc.session.pageCount)
+                DocumentSearchEngine.searchPdfSessionProgressive(doc.session, trimmed) { snapshot ->
+                    searchSnapshot = snapshot
+                    if (!jumpedToFirst && snapshot.matches.isNotEmpty()) {
+                        jumpedToFirst = true
+                        jumpToMatch(snapshot.matches.first())
+                    }
+                }
+            }
+            else -> {
+                val found = DocumentSearchEngine.findMatchesInParsedDoc(
+                    doc = doc,
+                    query = trimmed,
+                    includeSpeakerNotes = settings.showPptSpeakerNotes
+                )
+                searchSnapshot = DocumentSearchSnapshot(matches = found, isScanning = false)
+                if (found.isNotEmpty()) {
+                    jumpToMatch(found.first())
+                }
+            }
+        }
+    }
+
     val hasOpenOverlay = menuExpanded || showRenameDialog || showDeleteDialog ||
-        showInfoSheet || readerZoomState.isSelectionActive
+        showInfoSheet || showGoToPageDialog || isFindOpen || readerZoomState.isSelectionActive
     LaunchedEffect(
         isReaderUiVisible,
         settings.autoHideReaderUi,
@@ -363,7 +427,15 @@ fun DocumentViewerScreen(
         }
     }
 
-    BackHandler { onBack() }
+    BackHandler {
+        if (isFindOpen) {
+            isFindOpen = false
+            findQuery = ""
+            searchSnapshot = DocumentSearchSnapshot()
+        } else {
+            onBack()
+        }
+    }
 
     val animationsEnabled = LocalAnimationsEnabled.current
     val materialIconsEnabled = LocalMaterialIconsEnabled.current
@@ -413,7 +485,12 @@ fun DocumentViewerScreen(
         )
     }
 
-    val topBarReserve = if (usePillTopBar) 65.1.dp else 43.dp
+    val topBarReserve = when {
+        isFindOpen && findQuery.isNotBlank() -> 112.dp
+        isFindOpen -> 70.dp
+        usePillTopBar -> 65.1.dp
+        else -> 48.dp
+    }
     val navBarReserve = 0.dp
 
     Scaffold(
@@ -512,12 +589,16 @@ fun DocumentViewerScreen(
                         renderScaleMultiplier = if (currentDoc.type == DocType.PDF) settings.pdfRenderQuality.scaleFactor else 1f,
                         initialPageIndex = if (currentDoc.type == DocType.PDF && settings.pdfRememberLastPage) doc.initialPage else 0,
                         onPageChanged = { pageIdx ->
+                            currentPageZeroBased = pageIdx
                             if (currentDoc.type == DocType.PDF && settings.pdfRememberLastPage) {
                                 scope.launch(Dispatchers.IO) {
                                     parser.saveLastPage(currentDoc, pageIdx)
                                 }
                             }
                         },
+                        jumpTargetPage = jumpTargetPage,
+                        jumpTargetNonce = jumpTargetNonce,
+                        onPagePillClick = { showGoToPageDialog = true },
                         showPagePill = isReaderUiVisible,
                         pagePillColor = pagePillColor,
                         pagePillContentColor = pagePillContentColor,
@@ -542,6 +623,10 @@ fun DocumentViewerScreen(
                         onToggleUi = toggleReaderUi,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
+                        onCurrentPageChanged = { currentPageZeroBased = it },
+                        jumpTargetPage = jumpTargetPage,
+                        jumpTargetNonce = jumpTargetNonce,
+                        onPagePillClick = { showGoToPageDialog = true },
                         keySelector = { it.pageNumber },
                         singleItemContent = { page ->
                             Box(
@@ -601,6 +686,10 @@ fun DocumentViewerScreen(
                         onToggleUi = toggleReaderUi,
                         zoomState = readerZoomState,
                         onZoomInteraction = { uiInteractionNonce++ },
+                        onCurrentPageChanged = { currentPageZeroBased = it },
+                        jumpTargetPage = jumpTargetPage,
+                        jumpTargetNonce = jumpTargetNonce,
+                        onPagePillClick = { showGoToPageDialog = true },
                         keySelector = { it.slideNumber },
                         singleItemContent = { slide ->
                             Box(
@@ -666,7 +755,10 @@ fun DocumentViewerScreen(
                         highlightHeaderRow = settings.xlsxHighlightHeaderRow,
                         alternateRowShading = settings.xlsxAlternateRowShading,
                         enableTextSelection = enableTextSelection,
-                        onFeedbackMessage = { feedbackMessage = it }
+                        onFeedbackMessage = { feedbackMessage = it },
+                        searchQuery = if (isFindOpen) findQuery else "",
+                        targetSheetIndex = jumpTargetSheet,
+                        targetSheetNonce = jumpTargetNonce
                     )
                     is ParsedDocument.PlainText -> PlainTextViewerContent(
                         fullText = doc.fullText,
@@ -689,7 +781,12 @@ fun DocumentViewerScreen(
                         onZoomInteraction = { uiInteractionNonce++ },
                         onToggleUi = toggleReaderUi,
                         enableTextSelection = enableTextSelection,
-                        onFeedbackMessage = { feedbackMessage = it }
+                        onFeedbackMessage = { feedbackMessage = it },
+                        searchQuery = if (isFindOpen) findQuery else "",
+                        jumpTargetPage = jumpTargetPage,
+                        jumpTargetNonce = jumpTargetNonce,
+                        onCurrentPageChanged = { currentPageZeroBased = it },
+                        onPagePillClick = { showGoToPageDialog = true }
                     )
                 }
             }
@@ -726,47 +823,70 @@ fun DocumentViewerScreen(
                     .testTag("viewer_topbar")
             ) {
                 val topBarRowContent: @Composable (Modifier) -> Unit = { rowModifier ->
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 42.dp) {
+                    Row(
+                        modifier = rowModifier,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = currentDoc.name,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = topBarContentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("viewer_doc_title")
+                        )
+
+                        Spacer(modifier = Modifier.width(2.dp))
+
+                        val actionButtonSize = if (materialIconsEnabled) 34.dp else 40.dp
+                        val canSearch = parsedDoc != null &&
+                            parsedDoc !is ParsedDocument.Error &&
+                            parsedDoc !is ParsedDocument.PasswordRequired
                         Row(
-                            modifier = rowModifier,
+                            horizontalArrangement = Arrangement.spacedBy(0.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = currentDoc.name,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = topBarContentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("viewer_doc_title")
-                            )
-
-                            Spacer(modifier = Modifier.width(4.dp))
-
-                            val actionButtonSize = if (materialIconsEnabled) 34.dp else 42.dp
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(if (materialIconsEnabled) 5.dp else 0.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            if (canSearch) {
                                 TopBarActionButton(
                                     onClick = {
-                                        DocumentActionsHelper.shareDocuments(context, listOf(currentDoc))
+                                        isFindOpen = true
+                                        isReaderUiVisible = true
                                         uiInteractionNonce++
                                     },
                                     accentColor = viewerAccentColor,
                                     plainTint = topBarContentColor,
                                     buttonSize = actionButtonSize,
                                     cornerRadius = 10.dp,
-                                    modifier = Modifier.testTag("viewer_share_button")
+                                    modifier = Modifier.testTag("viewer_find_button")
                                 ) { tint ->
                                     Icon(
-                                        imageVector = AppIcons.share(),
-                                        contentDescription = stringResource(R.string.action_share),
+                                        imageVector = AppIcons.search(),
+                                        contentDescription = stringResource(R.string.action_find_in_document),
                                         tint = tint
                                     )
                                 }
+                            }
+
+                            TopBarActionButton(
+                                onClick = {
+                                    DocumentActionsHelper.shareDocuments(context, listOf(currentDoc))
+                                    uiInteractionNonce++
+                                },
+                                accentColor = viewerAccentColor,
+                                plainTint = topBarContentColor,
+                                buttonSize = actionButtonSize,
+                                cornerRadius = 10.dp,
+                                modifier = Modifier.testTag("viewer_share_button")
+                            ) { tint ->
+                                Icon(
+                                    imageVector = AppIcons.share(),
+                                    contentDescription = stringResource(R.string.action_share),
+                                    tint = tint
+                                )
+                            }
 
                                 TopBarActionButton(
                                     onClick = {
@@ -873,9 +993,52 @@ fun DocumentViewerScreen(
                         }
                     }
                 }
-                }
 
-                if (usePillTopBar) {
+                if (isFindOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                            .displayCutoutPadding()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        FindInDocumentBar(
+                            query = findQuery,
+                            onQueryChange = { findQuery = it },
+                            matchCount = searchSnapshot.matches.size,
+                            activeMatchIndex = activeMatchIndex,
+                            isScanning = searchSnapshot.isScanning,
+                            scannedPages = searchSnapshot.scannedPages,
+                            totalPages = searchSnapshot.totalPages,
+                            activeMatch = searchSnapshot.matches.getOrNull(activeMatchIndex),
+                            accentColor = viewerAccentColor,
+                            surfaceColor = if (useColorfulTopBar) MaterialTheme.colorScheme.surfaceContainerHigh else topBarColor,
+                            contentColor = if (useColorfulTopBar) MaterialTheme.colorScheme.onSurface else topBarContentColor,
+                            onPrevMatch = {
+                                val count = searchSnapshot.matches.size
+                                if (count > 0) {
+                                    val next = (activeMatchIndex - 1 + count) % count
+                                    activeMatchIndex = next
+                                    jumpToMatch(searchSnapshot.matches[next])
+                                }
+                            },
+                            onNextMatch = {
+                                val count = searchSnapshot.matches.size
+                                if (count > 0) {
+                                    val next = (activeMatchIndex + 1) % count
+                                    activeMatchIndex = next
+                                    jumpToMatch(searchSnapshot.matches[next])
+                                }
+                            },
+                            onClose = {
+                                isFindOpen = false
+                                findQuery = ""
+                                searchSnapshot = DocumentSearchSnapshot()
+                            }
+                        )
+                    }
+                } else if (usePillTopBar) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -907,7 +1070,7 @@ fun DocumentViewerScreen(
                                     .height(53.1.dp)
                                     .padding(
                                         start = 14.dp,
-                                        end = if (materialIconsEnabled) 10.dp else 6.dp
+                                        end = if (materialIconsEnabled) 6.dp else 4.dp
                                     )
                             )
                         }
@@ -929,10 +1092,10 @@ fun DocumentViewerScreen(
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.statusBars)
                                 .displayCutoutPadding()
-                                .height(42.dp)
+                                .height(48.dp)
                                 .padding(
-                                    start = 8.dp,
-                                    end = if (materialIconsEnabled) 6.dp else 2.dp
+                                    start = 10.dp,
+                                    end = if (materialIconsEnabled) 4.dp else 2.dp
                                 )
                         )
                     }
@@ -1003,178 +1166,32 @@ fun DocumentViewerScreen(
             }
         )
     }
-}
 
-@Composable
-private fun PasswordUnlockPane(
-    docName: String,
-    accentColor: Color,
-    isIncorrectPassword: Boolean,
-    attemptNonce: Int,
-    topClearance: Dp,
-    onSubmitPassword: (String) -> Unit,
-    onCancel: () -> Unit
-) {
-    var passwordInput by remember(docName) { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var editedSinceError by remember(attemptNonce) { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val badgeColors = AppIcons.styledColors(accentColor)
-    val showError = isIncorrectPassword && !editedSinceError
-
-    LaunchedEffect(Unit) {
-        delay(120L)
-        runCatching { focusRequester.requestFocus() }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = topClearance + 16.dp, bottom = 24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 4.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 420.dp)
-                .testTag("password_unlock_card")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = badgeColors.background,
-                    border = BorderStroke(1.dp, badgeColors.icon.copy(alpha = 0.20f)),
-                    modifier = Modifier.size(56.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.lock(),
-                            contentDescription = stringResource(R.string.cd_locked_document),
-                            tint = badgeColors.icon,
-                            modifier = Modifier.size(AppIcons.scaledSize(28.dp))
-                        )
-                    }
-                }
-
-                Text(
-                    text = stringResource(R.string.locked_document_title),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    textAlign = TextAlign.Center
-                )
-
-                OutlinedTextField(
-                    value = passwordInput,
-                    onValueChange = {
-                        passwordInput = it
-                        editedSinceError = true
-                    },
-                    label = { Text(stringResource(R.string.password_field_label)) },
-                    singleLine = true,
-                    isError = showError,
-                    supportingText = if (showError) {
-                        {
-                            Text(
-                                text = stringResource(R.string.password_incorrect_error),
-                                modifier = Modifier.testTag("password_error_text")
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    visualTransformation = if (passwordVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (passwordInput.isNotEmpty()) {
-                                keyboardController?.hide()
-                                onSubmitPassword(passwordInput)
-                            }
-                        }
-                    ),
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { passwordVisible = !passwordVisible },
-                            modifier = Modifier.testTag("password_visibility_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (passwordVisible) {
-                                    AppIcons.visibilityOff()
-                                } else {
-                                    AppIcons.visibility()
-                                },
-                                contentDescription = stringResource(
-                                    if (passwordVisible) R.string.cd_hide_password else R.string.cd_show_password
-                                )
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                        .testTag("password_input_field")
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            keyboardController?.hide()
-                            onCancel()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("unlock_cancel_button")
-                    ) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-
-                    Button(
-                        onClick = {
-                            keyboardController?.hide()
-                            onSubmitPassword(passwordInput)
-                        },
-                        enabled = passwordInput.isNotEmpty(),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("unlock_document_button")
-                    ) {
-                        Text(stringResource(R.string.action_unlock))
-                    }
-                }
-            }
+    if (showGoToPageDialog) {
+        val totalPagesForDialog = when (val doc = parsedDoc) {
+            is ParsedDocument.Pdf -> doc.session.pageCount
+            is ParsedDocument.Word -> doc.pages.size
+            is ParsedDocument.Slides -> doc.slides.size
+            is ParsedDocument.PlainText -> doc.pages.size
+            else -> 1
         }
+        val unitLabel = if (parsedDoc is ParsedDocument.Slides) "Slide" else "Page"
+        GoToPageDialog(
+            currentPageOneBased = currentPageZeroBased + 1,
+            totalPages = totalPagesForDialog,
+            unitLabel = unitLabel,
+            accentColor = viewerAccentColor,
+            onDismiss = {
+                showGoToPageDialog = false
+                uiInteractionNonce++
+            },
+            onJumpToPage = { zeroBasedIdx ->
+                showGoToPageDialog = false
+                jumpTargetPage = zeroBasedIdx
+                jumpTargetNonce++
+                uiInteractionNonce++
+            }
+        )
     }
 }
 
@@ -1193,7 +1210,10 @@ private fun <T> PagedOrContinuousViewer(
     zoomState: ReaderZoomState? = null,
     onZoomInteraction: () -> Unit = {},
     initialPageIndex: Int = 0,
+    jumpTargetPage: Int = 0,
+    jumpTargetNonce: Int = 0,
     onCurrentPageChanged: (Int) -> Unit = {},
+    onPagePillClick: (() -> Unit)? = null,
     keySelector: (T) -> Any,
     singleItemContent: @Composable (T) -> Unit,
     continuousItemContent: @Composable (Int, T) -> Unit
@@ -1220,6 +1240,16 @@ private fun <T> PagedOrContinuousViewer(
             val pagerState = rememberPagerState(initialPage = clampedInitial, pageCount = { total })
             LaunchedEffect(pagerState.currentPage) {
                 onCurrentPageChanged(pagerState.currentPage)
+            }
+            LaunchedEffect(jumpTargetNonce, jumpTargetPage) {
+                if (jumpTargetNonce > 0) {
+                    val target = jumpTargetPage.coerceIn(0, (total - 1).coerceAtLeast(0))
+                    if (animationsEnabled) {
+                        pagerState.animateScrollToPage(target)
+                    } else {
+                        pagerState.scrollToPage(target)
+                    }
+                }
             }
             val pagerContent: @Composable () -> Unit = {
                 HorizontalPager(
@@ -1313,6 +1343,7 @@ private fun <T> PagedOrContinuousViewer(
                         text = "$unitLabel ${pagerState.currentPage + 1} / $total",
                         pillColor = pagePillColor,
                         contentColor = pagePillContentColor,
+                        onClick = if (total > 1) onPagePillClick else null,
                         modifier = Modifier.testTag("viewer_page_pill")
                     )
                 }
@@ -1323,6 +1354,16 @@ private fun <T> PagedOrContinuousViewer(
             val current by remember { derivedStateOf { listState.firstVisibleItemIndex + 1 } }
             LaunchedEffect(listState.firstVisibleItemIndex) {
                 onCurrentPageChanged(listState.firstVisibleItemIndex)
+            }
+            LaunchedEffect(jumpTargetNonce, jumpTargetPage) {
+                if (jumpTargetNonce > 0 && items.isNotEmpty()) {
+                    val target = jumpTargetPage.coerceIn(0, items.lastIndex)
+                    if (animationsEnabled) {
+                        listState.animateScrollToItem(target)
+                    } else {
+                        listState.scrollToItem(target)
+                    }
+                }
             }
             val listContent: @Composable () -> Unit = {
                 LazyColumn(
@@ -1399,6 +1440,7 @@ private fun <T> PagedOrContinuousViewer(
                         text = "$unitLabel $current / ${items.size}",
                         pillColor = pagePillColor,
                         contentColor = pagePillContentColor,
+                        onClick = if (items.size > 1) onPagePillClick else null,
                         modifier = Modifier.testTag("viewer_page_pill")
                     )
                 }
@@ -1415,6 +1457,9 @@ private fun PdfViewerContent(
     renderScaleMultiplier: Float = 1f,
     initialPageIndex: Int = 0,
     onPageChanged: (Int) -> Unit = {},
+    jumpTargetPage: Int = 0,
+    jumpTargetNonce: Int = 0,
+    onPagePillClick: (() -> Unit)? = null,
     showPagePill: Boolean,
     pagePillColor: Color,
     pagePillContentColor: Color,
@@ -1448,7 +1493,10 @@ private fun PdfViewerContent(
             zoomState = zoomState,
             onZoomInteraction = onZoomInteraction,
             initialPageIndex = initialPageIndex,
+            jumpTargetPage = jumpTargetPage,
+            jumpTargetNonce = jumpTargetNonce,
             onCurrentPageChanged = onPageChanged,
+            onPagePillClick = onPagePillClick,
             keySelector = { it },
             singleItemContent = { pageIndex ->
                 FittedPdfPageCard(
@@ -1647,7 +1695,12 @@ private fun PlainTextViewerContent(
     onZoomInteraction: () -> Unit,
     onToggleUi: () -> Unit,
     enableTextSelection: Boolean = false,
-    onFeedbackMessage: (String) -> Unit
+    onFeedbackMessage: (String) -> Unit,
+    searchQuery: String = "",
+    jumpTargetPage: Int = 0,
+    jumpTargetNonce: Int = 0,
+    onCurrentPageChanged: (Int) -> Unit = {},
+    onPagePillClick: (() -> Unit)? = null
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
     val safeLinesPerPage = linesPerPage.coerceIn(20, 80)
@@ -1683,6 +1736,10 @@ private fun PlainTextViewerContent(
                 onToggleUi = onToggleUi,
                 zoomState = zoomState,
                 onZoomInteraction = onZoomInteraction,
+                jumpTargetPage = jumpTargetPage,
+                jumpTargetNonce = jumpTargetNonce,
+                onCurrentPageChanged = onCurrentPageChanged,
+                onPagePillClick = onPagePillClick,
                 keySelector = { it.first },
                 singleItemContent = { (pageIdx, pageLines) ->
                     val lineOffset = pageIdx * safeLinesPerPage
@@ -1734,7 +1791,8 @@ private fun PlainTextViewerContent(
                                             useMonospace = useMonospace,
                                             fontSizeSp = fontSizeSp,
                                             tabSize = tabSize,
-                                            lineSpacingMult = lineSpacingMult
+                                            lineSpacingMult = lineSpacingMult,
+                                            searchQuery = searchQuery
                                         )
                                     }
                                 }
@@ -1748,6 +1806,19 @@ private fun PlainTextViewerContent(
             val allLines = remember(fullText) { fullText.lines() }
             val listState = rememberLazyListState()
             val currentPage by remember { derivedStateOf { (listState.firstVisibleItemIndex / safeLinesPerPage) + 1 } }
+            LaunchedEffect(currentPage) {
+                onCurrentPageChanged((currentPage - 1).coerceAtLeast(0))
+            }
+            LaunchedEffect(jumpTargetNonce, jumpTargetPage) {
+                if (jumpTargetNonce > 0 && allLines.isNotEmpty()) {
+                    val targetLine = (jumpTargetPage * safeLinesPerPage).coerceIn(0, allLines.lastIndex)
+                    if (animationsEnabled) {
+                        listState.animateScrollToItem(targetLine)
+                    } else {
+                        listState.scrollToItem(targetLine)
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1801,7 +1872,8 @@ private fun PlainTextViewerContent(
                                     useMonospace = useMonospace,
                                     fontSizeSp = fontSizeSp,
                                     tabSize = tabSize,
-                                    lineSpacingMult = lineSpacingMult
+                                    lineSpacingMult = lineSpacingMult,
+                                    searchQuery = searchQuery
                                 )
                             }
                         }
@@ -1843,6 +1915,7 @@ private fun PlainTextViewerContent(
                         text = "Page ${currentPage.coerceAtMost(pages.size)} / ${pages.size}",
                         pillColor = pagePillColor,
                         contentColor = pagePillContentColor,
+                        onClick = onPagePillClick,
                         modifier = Modifier.testTag("viewer_page_pill")
                     )
                 }
@@ -1860,10 +1933,14 @@ private fun PlainTextLine(
     useMonospace: Boolean,
     fontSizeSp: Float,
     tabSize: Int = 4,
-    lineSpacingMult: Float = 1.45f
+    lineSpacingMult: Float = 1.45f,
+    searchQuery: String = ""
 ) {
     val displayLine = remember(line, tabSize) {
         if ('\t' in line) line.replace("\t", " ".repeat(tabSize.coerceIn(2, 8))) else line
+    }
+    val annotatedLine = remember(displayLine, searchQuery) {
+        DocumentSearchEngine.highlightText(displayLine, searchQuery)
     }
     Row(
         modifier = if (wordWrap) Modifier.fillMaxWidth() else Modifier,
@@ -1883,7 +1960,7 @@ private fun PlainTextLine(
             }
         }
         Text(
-            text = displayLine,
+            text = annotatedLine,
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontFamily = if (useMonospace) JetBrainsMonoFontFamily else FontFamily.SansSerif,
                 fontSize = fontSizeSp.sp,
@@ -1893,47 +1970,5 @@ private fun PlainTextLine(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = if (wordWrap) Modifier.weight(1f) else Modifier
         )
-    }
-}
-
-@Composable
-private fun PageIndicatorPill(
-    text: String,
-    pillColor: Color,
-    contentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val animationsEnabled = LocalAnimationsEnabled.current
-    Surface(
-        shape = CircleShape,
-        color = pillColor,
-        border = BorderStroke(0.8.dp, pillColor.copy(alpha = 0.75f)),
-        shadowElevation = 0.dp,
-        modifier = modifier
-    ) {
-        AnimatedContent(
-            targetState = text,
-            transitionSpec = {
-                if (!animationsEnabled) {
-                    (EnterTransition.None togetherWith ExitTransition.None)
-                        .using(SizeTransform(clip = false))
-                } else {
-                    (fadeIn(tween(160, easing = AppMotionPolicy.SmoothEasing)) +
-                        slideInVertically(tween(170, easing = AppMotionPolicy.SmoothEasing)) { it / 3 })
-                        .togetherWith(
-                            fadeOut(tween(110)) + slideOutVertically(tween(110)) { -it / 3 }
-                        )
-                        .using(SizeTransform(clip = false))
-                }
-            },
-            label = "pageIndicatorText"
-        ) { currentText ->
-            Text(
-                text = currentText,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = contentColor,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -58,6 +59,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -122,7 +124,7 @@ private enum class SettingsFolderId(
     TEXT("TEXT", "folder_text", TextPillColor, 10),
     DOC_VISIBILITY("Home Screen Documents", "folder_doc_visibility", PdfPillColor, DocType.entries.size),
     APPEARANCE("Appearance & Reader UI", "folder_appearance", DocPillColor, 5),
-    STORAGE("Storage & Scanning", "folder_storage", PptPillColor, 5),
+    STORAGE("Storage & Scanning", "folder_storage", PptPillColor, 4),
     CACHE("Cache & Optimization", "folder_compression", TextPillColor, 2)
 }
 
@@ -659,93 +661,80 @@ private fun SettingsFoldersOverview(
         append(if (settings.animationsEnabled) " • Animation" else " • Static")
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        item(key = SettingsFolderId.APPEARANCE.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.APPEARANCE,
-                subtitle = appearanceSummary,
-                onClick = { onOpenFolder(SettingsFolderId.APPEARANCE) }
-            )
-        }
+    val folderEntries: List<Pair<SettingsFolderId, String>> = listOf(
+        SettingsFolderId.APPEARANCE to appearanceSummary,
+        SettingsFolderId.DOC_VISIBILITY to "Show or hide home screen pills ($visibleCount/${DocType.entries.size} shown)",
+        SettingsFolderId.PDF to (
+            "${settings.pdfPageViewMode.label.removeSuffix(" View")} • ${settings.pdfRenderQuality.label} • Zoom " +
+                "${if (settings.pdfDoubleTapZoom < 1.75f) "1.5" else settings.pdfDoubleTapZoom.roundToInt().toString()}x" +
+                (if (settings.pdfRememberLastPage) " • Resume" else "") +
+                (if (settings.pdfInvertInDarkMode) " • Dark Invert" else "")
+            ),
+        SettingsFolderId.DOCX to (
+            "${settings.docxRenderFormat.shortLabel} • ${settings.docxPageViewMode.label.removeSuffix(" View")} • ${settings.docxFontSizeSp.roundToInt()}sp" +
+                (if (settings.docxJustifyText) " • Justify" else "") +
+                (if (settings.docxDarkPaperInDarkMode) " • Dark Paper" else "")
+            ),
+        SettingsFolderId.XLSX to (
+            "${settings.xlsxRenderFormat.shortLabel} • ${settings.xlsxPageViewMode.label.removeSuffix(" View")} • ${settings.xlsxFontSizeSp.roundToInt()}sp" +
+                (if (settings.showExcelGridlines) " • Grid" else "") +
+                (if (settings.xlsxWrapCellText) " • Wrap" else "")
+            ),
+        SettingsFolderId.PPT to (
+            "${settings.pptRenderFormat.shortLabel} • ${settings.pptPageViewMode.label.removeSuffix(" View")} • ${settings.pptFontSizeSp.roundToInt()}sp" +
+                (if (settings.showPptSpeakerNotes) " • Notes" else "") +
+                (if (settings.pptKeepScreenOn) " • Awake" else "")
+            ),
+        SettingsFolderId.TEXT to (
+            "${settings.textRenderFormat.shortLabel} • ${settings.textPageViewMode.label.removeSuffix(" View")} • ${settings.textFontSizeSp.roundToInt()}sp • Tab ${settings.textTabSize}" +
+                (if (settings.showLineNumbers) " • Line #" else "")
+            ),
+        SettingsFolderId.STORAGE to "$folderStatusLabel • Hidden scan ${if (settings.scanDotFolders) "On" else "Off"} • SAF folders",
+        SettingsFolderId.CACHE to "Low-storage lossless fast cache"
+    )
 
-        item(key = SettingsFolderId.DOC_VISIBILITY.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.DOC_VISIBILITY,
-                subtitle = "Show or hide home screen pills ($visibleCount/${DocType.entries.size} shown)",
-                onClick = { onOpenFolder(SettingsFolderId.DOC_VISIBILITY) }
-            )
-        }
-
-        item(key = SettingsFolderId.PDF.name) {
-            val zoomLabel = if (settings.pdfDoubleTapZoom < 1.75f) "1.5" else settings.pdfDoubleTapZoom.roundToInt().toString()
-            SettingsFolderCard(
-                folder = SettingsFolderId.PDF,
-                subtitle = "${settings.pdfPageViewMode.label.removeSuffix(" View")} • ${settings.pdfRenderQuality.label} • Zoom ${zoomLabel}x" +
-                    if (settings.pdfRememberLastPage) " • Resume" else "" +
-                    if (settings.pdfInvertInDarkMode) " • Dark Invert" else "",
-                onClick = { onOpenFolder(SettingsFolderId.PDF) }
-            )
-        }
-
-        item(key = SettingsFolderId.DOCX.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.DOCX,
-                subtitle = "${settings.docxRenderFormat.shortLabel} • ${settings.docxPageViewMode.label.removeSuffix(" View")} • ${settings.docxFontSizeSp.roundToInt()}sp" +
-                    if (settings.docxJustifyText) " • Justify" else "" +
-                    if (settings.docxDarkPaperInDarkMode) " • Dark Paper" else "",
-                onClick = { onOpenFolder(SettingsFolderId.DOCX) }
-            )
-        }
-
-        item(key = SettingsFolderId.XLSX.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.XLSX,
-                subtitle = "${settings.xlsxRenderFormat.shortLabel} • ${settings.xlsxPageViewMode.label.removeSuffix(" View")} • ${settings.xlsxFontSizeSp.roundToInt()}sp" +
-                    if (settings.showExcelGridlines) " • Grid" else "" +
-                    if (settings.xlsxWrapCellText) " • Wrap" else "",
-                onClick = { onOpenFolder(SettingsFolderId.XLSX) }
-            )
-        }
-
-        item(key = SettingsFolderId.PPT.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.PPT,
-                subtitle = "${settings.pptRenderFormat.shortLabel} • ${settings.pptPageViewMode.label.removeSuffix(" View")} • ${settings.pptFontSizeSp.roundToInt()}sp" +
-                    if (settings.showPptSpeakerNotes) " • Notes" else "" +
-                    if (settings.pptKeepScreenOn) " • Awake" else "",
-                onClick = { onOpenFolder(SettingsFolderId.PPT) }
-            )
-        }
-
-        item(key = SettingsFolderId.TEXT.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.TEXT,
-                subtitle = "${settings.textRenderFormat.shortLabel} • ${settings.textPageViewMode.label.removeSuffix(" View")} • ${settings.textFontSizeSp.roundToInt()}sp • Tab ${settings.textTabSize}" +
-                    if (settings.showLineNumbers) " • Line #" else "",
-                onClick = { onOpenFolder(SettingsFolderId.TEXT) }
-            )
-        }
-
-        item(key = SettingsFolderId.STORAGE.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.STORAGE,
-                subtitle = "$folderStatusLabel • Hidden scan ${if (settings.scanDotFolders) "On" else "Off"} • SAF folders",
-                onClick = { onOpenFolder(SettingsFolderId.STORAGE) }
-            )
-        }
-
-        item(key = SettingsFolderId.CACHE.name) {
-            SettingsFolderCard(
-                folder = SettingsFolderId.CACHE,
-                subtitle = "Low-storage lossless fast cache",
-                onClick = { onOpenFolder(SettingsFolderId.CACHE) }
-            )
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useTwoColumns = maxWidth >= 700.dp
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (useTwoColumns) {
+                val rows = folderEntries.chunked(2)
+                items(rows.size, key = { idx -> rows[idx].joinToString("_") { it.first.name } }) { rowIdx ->
+                    val pair = rows[rowIdx]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 1000.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        pair.forEach { (folder, subtitle) ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                SettingsFolderCard(
+                                    folder = folder,
+                                    subtitle = subtitle,
+                                    onClick = { onOpenFolder(folder) }
+                                )
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                items(folderEntries.size, key = { idx -> folderEntries[idx].first.name }) { idx ->
+                    val (folder, subtitle) = folderEntries[idx]
+                    SettingsFolderCard(
+                        folder = folder,
+                        subtitle = subtitle,
+                        onClick = { onOpenFolder(folder) }
+                    )
+                }
+            }
 
         item(key = "settings_app_info_footer") {
             Surface(
@@ -799,6 +788,7 @@ private fun SettingsFoldersOverview(
                 }
             }
         }
+    }
     }
 }
 
@@ -1580,7 +1570,7 @@ private fun SettingsFolderDetailScreen(
                                                 )
                                                 IconButton(
                                                     onClick = { onRemoveCustomFolder(uriStr) },
-                                                    modifier = Modifier.size(32.dp)
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
                                                 ) {
                                                     Icon(
                                                         AppIcons.delete(),

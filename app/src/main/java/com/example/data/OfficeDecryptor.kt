@@ -846,10 +846,10 @@ object OfficeDecryptor {
             val offsetInBlock = streamOffset % 1024
             if (neededBlock != activeBlock) {
                 activeBlock = neededBlock
-                rc4StateKey = keyForBlock(neededBlock)
+                val k = keyForBlock(neededBlock)
+                rc4StateKey = k
                 for (i in 0 until 256) sBox[i] = i
                 var j = 0
-                val k = rc4StateKey!!
                 for (i in 0 until 256) {
                     j = (j + sBox[i] + (k[i % k.size].toInt() and 0xFF)) and 0xFF
                     val tmp = sBox[i]; sBox[i] = sBox[j]; sBox[j] = tmp

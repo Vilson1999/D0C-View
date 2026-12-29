@@ -27,6 +27,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -65,6 +66,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -733,72 +736,106 @@ fun HomeScreen(
                                 }
                             }
                             HomePageDisplayState.DOCUMENTS -> {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(
-                                        start = 16.dp,
-                                        end = 16.dp,
-                                        top = 50.dp,
-                                        bottom = 10.dp
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                            if (!uiState.hasFullStorageAccess && uiState.searchQuery.isBlank()) {
-                                item(key = "storage_permission_banner") {
-                                    StoragePermissionBannerCard(
-                                        onGrantClick = onRequestStorageAccess
-                                    )
+                                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                    val useTwoColumns = maxWidth >= 700.dp
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 50.dp,
+                                            bottom = 10.dp
+                                        ),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        if (!uiState.hasFullStorageAccess && uiState.searchQuery.isBlank()) {
+                                            item(key = "storage_permission_banner") {
+                                                Box(modifier = Modifier.widthIn(max = 1040.dp)) {
+                                                    StoragePermissionBannerCard(
+                                                        onGrantClick = onRequestStorageAccess,
+                                                        onOpenFoldersClick = onOpenSettings
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val renderDocCard: @Composable (DocumentItem, Modifier) -> Unit = { doc, itemMod ->
+                                            val isSelected = doc.id in uiState.selectedDocIds
+                                            DocumentCard(
+                                                document = doc,
+                                                isSelected = isSelected,
+                                                isSelectionMode = uiState.isSelectionMode,
+                                                isDarkTheme = isDarkTheme,
+                                                showDotFolderBadge = uiState.settings.showDotFolderBadge,
+                                                onClick = {
+                                                    if (uiState.isSelectionMode) {
+                                                        onToggleSelection(doc.id)
+                                                    } else {
+                                                        onOpenDocument(doc)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (uiState.isSelectionMode) {
+                                                        onToggleSelection(doc.id)
+                                                    } else {
+                                                        onStartSelection(doc.id)
+                                                    }
+                                                },
+                                                onRename = { renameTarget = doc },
+                                                onShare = {
+                                                    DocumentActionsHelper.shareDocuments(context, listOf(doc))
+                                                },
+                                                onPrint = {
+                                                    if (activity != null) {
+                                                        DocumentActionsHelper.printDocuments(activity, listOf(doc))
+                                                    }
+                                                },
+                                                onInfo = { infoTargets = listOf(doc) },
+                                                onDelete = { deleteTargets = listOf(doc) },
+                                                modifier = itemMod
+                                            )
+                                        }
+                                        if (useTwoColumns) {
+                                            val docRows = docs.chunked(2)
+                                            items(docRows, key = { row -> row.joinToString("|") { it.id } }) { row ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .widthIn(max = 1040.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    row.forEach { doc ->
+                                                        Box(modifier = Modifier.weight(1f)) {
+                                                            renderDocCard(doc, Modifier.fillMaxWidth())
+                                                        }
+                                                    }
+                                                    if (row.size == 1) {
+                                                        Spacer(modifier = Modifier.weight(1f))
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            items(docs, key = { it.id }) { doc ->
+                                                renderDocCard(
+                                                    doc,
+                                                    Modifier.animateItem(
+                                                        fadeInSpec = if (animationsEnabled) tween(200, easing = AppMotionPolicy.SmoothEasing) else null,
+                                                        placementSpec = if (animationsEnabled) {
+                                                            spring(
+                                                                dampingRatio = 0.85f,
+                                                                stiffness = Spring.StiffnessMediumLow
+                                                            )
+                                                        } else {
+                                                            null
+                                                        },
+                                                        fadeOutSpec = if (animationsEnabled) tween(140) else null
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            items(docs, key = { it.id }) { doc ->
-                                val isSelected = doc.id in uiState.selectedDocIds
-                                DocumentCard(
-                                    document = doc,
-                                    isSelected = isSelected,
-                                    isSelectionMode = uiState.isSelectionMode,
-                                    isDarkTheme = isDarkTheme,
-                                    showDotFolderBadge = uiState.settings.showDotFolderBadge,
-                                    onClick = {
-                                        if (uiState.isSelectionMode) {
-                                            onToggleSelection(doc.id)
-                                        } else {
-                                            onOpenDocument(doc)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (uiState.isSelectionMode) {
-                                            onToggleSelection(doc.id)
-                                        } else {
-                                            onStartSelection(doc.id)
-                                        }
-                                    },
-                                    onRename = { renameTarget = doc },
-                                    onShare = {
-                                        DocumentActionsHelper.shareDocuments(context, listOf(doc))
-                                    },
-                                    onPrint = {
-                                        if (activity != null) {
-                                            DocumentActionsHelper.printDocuments(activity, listOf(doc))
-                                        }
-                                    },
-                                    onInfo = { infoTargets = listOf(doc) },
-                                    onDelete = { deleteTargets = listOf(doc) },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = if (animationsEnabled) tween(200, easing = AppMotionPolicy.SmoothEasing) else null,
-                                        placementSpec = if (animationsEnabled) {
-                                            spring(
-                                                dampingRatio = 0.85f,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
-                                        } else {
-                                            null
-                                        },
-                                        fadeOutSpec = if (animationsEnabled) tween(140) else null
-                                    )
-                                )
-                            }
-                        }
-                        }
                         }
                     }
                 }
@@ -941,56 +978,55 @@ private fun HomeTopBar(
             }
         } else {
             val rowContent: @Composable (Modifier) -> Unit = { rowModifier ->
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 34.dp) {
+                Row(
+                    modifier = rowModifier,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DocViewerAppIcon(
+                        size = 32.dp,
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .testTag("topbar_app_icon")
+                    )
+                    if (selectedCategoryLabel.isNotEmpty()) {
+                        AnimatedContent(
+                            targetState = selectedCategoryLabel,
+                            transitionSpec = {
+                                if (!animationsEnabled) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    (fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing)) +
+                                        slideInVertically(tween(220, easing = AppMotionPolicy.SmoothEasing)) { it / 4 })
+                                        .togetherWith(
+                                            fadeOut(tween(130)) +
+                                                slideOutVertically(tween(130)) { -it / 4 }
+                                        )
+                                }
+                            },
+                            label = "topbarCategoryLabel"
+                        ) { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 22.sp,
+                                    lineHeight = 24.sp,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                color = iconTint,
+                                maxLines = 1,
+                                modifier = Modifier.testTag("topbar_category_label")
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    // Right side: Theme (Auto/Dark/Light), Sort, Search, Settings
                     Row(
-                        modifier = rowModifier,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        DocViewerAppIcon(
-                            size = 32.dp,
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .testTag("topbar_app_icon")
-                        )
-                        if (selectedCategoryLabel.isNotEmpty()) {
-                            AnimatedContent(
-                                targetState = selectedCategoryLabel,
-                                transitionSpec = {
-                                    if (!animationsEnabled) {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    } else {
-                                        (fadeIn(tween(200, easing = AppMotionPolicy.SmoothEasing)) +
-                                            slideInVertically(tween(220, easing = AppMotionPolicy.SmoothEasing)) { it / 4 })
-                                            .togetherWith(
-                                                fadeOut(tween(130)) +
-                                                    slideOutVertically(tween(130)) { -it / 4 }
-                                            )
-                                    }
-                                },
-                                label = "topbarCategoryLabel"
-                            ) { label ->
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 22.sp,
-                                        lineHeight = 24.sp,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                    ),
-                                    color = iconTint,
-                                    maxLines = 1,
-                                    modifier = Modifier.testTag("topbar_category_label")
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        // Right side: Theme (Auto/Dark/Light), Sort, Search, Settings
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(if (materialIconsEnabled) 5.dp else 0.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             TopBarActionButton(
                                 onClick = onCycleThemeMode,
                                 accentColor = accentColor,
@@ -1062,7 +1098,6 @@ private fun HomeTopBar(
                         }
                     }
                 }
-            }
 
             if (usePillTopBar) {
                 Box(
@@ -1204,14 +1239,12 @@ private fun SelectionTopBar(
                     .fillMaxWidth()
                     .testTag("selection_topbar_pill")
             ) {
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
-                    rowContent(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(53.1.dp)
-                            .padding(horizontal = 8.dp)
-                    )
-                }
+                rowContent(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(53.1.dp)
+                        .padding(horizontal = 8.dp)
+                )
             }
         }
     } else {
@@ -1245,24 +1278,23 @@ private fun SelectionBottomToolbar(
         shadowElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.navigationBars.only(
-                            WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
-                        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.only(
+                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
                     )
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .padding(
-                        start = 8.dp,
-                        end = 8.dp,
-                        top = if (materialIconsEnabled) 6.dp else 3.dp,
-                        bottom = if (materialIconsEnabled) 6.dp else 0.dp
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(
-                    if (materialIconsEnabled) 18.dp else 24.dp,
+                )
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(
+                    start = 8.dp,
+                    end = 8.dp,
+                    top = if (materialIconsEnabled) 6.dp else 3.dp,
+                    bottom = if (materialIconsEnabled) 6.dp else 0.dp
+                ),
+            horizontalArrangement = Arrangement.spacedBy(
+                if (materialIconsEnabled) 18.dp else 24.dp,
                     Alignment.CenterHorizontally
                 ),
                 verticalAlignment = Alignment.CenterVertically
@@ -1297,7 +1329,6 @@ private fun SelectionBottomToolbar(
                     modifier = Modifier.testTag("bottom_info_button")
                 )
             }
-        }
     }
 }
 
@@ -1321,34 +1352,40 @@ private fun BottomToolbarAction(
     )
     if (materialIconsEnabled) {
         val styled = AppIcons.styledColors(accentColor)
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = styled.background,
-            contentColor = styled.icon,
-            border = BorderStroke(0.8.dp, styled.icon.copy(alpha = 0.16f)),
+        Box(
             modifier = modifier
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 }
-                .size(44.dp)
+                .minimumInteractiveComponentSize()
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(),
                     onClick = onClick
-                )
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = styled.background,
+                contentColor = styled.icon,
+                border = BorderStroke(0.8.dp, styled.icon.copy(alpha = 0.16f)),
+                modifier = Modifier.size(44.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = styled.icon,
-                    modifier = Modifier.size(AppIcons.scaledSize(22.dp))
-                )
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = styled.icon,
+                        modifier = Modifier.size(AppIcons.scaledSize(22.dp))
+                    )
+                }
             }
         }
     } else {
@@ -1380,7 +1417,8 @@ private fun BottomToolbarAction(
 
 @Composable
 private fun StoragePermissionBannerCard(
-    onGrantClick: () -> Unit
+    onGrantClick: () -> Unit,
+    onOpenFoldersClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1390,42 +1428,61 @@ private fun StoragePermissionBannerCard(
             .fillMaxWidth()
             .testTag("storage_permission_banner")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = AppIcons.storage(),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(AppIcons.scaledSize(22.dp))
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.grant_storage_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Text(
-                    text = "Grant All Files access to scan, rename & delete documents",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                )
-            }
-            val grantInteraction = remember { MutableInteractionSource() }
-            Button(
-                onClick = onGrantClick,
-                interactionSource = grantInteraction,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .bouncyPressScale(grantInteraction, pressedScale = 0.92f)
-                    .defaultMinSize(minHeight = 40.dp)
-                    .testTag("banner_grant_storage_button")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Grant")
+                Icon(
+                    imageVector = AppIcons.storage(),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(AppIcons.scaledSize(22.dp))
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.grant_storage_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = stringResource(R.string.banner_grant_storage_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onOpenFoldersClick,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("banner_open_folders_button")
+                ) {
+                    Text(stringResource(R.string.banner_choose_folder))
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                val grantInteraction = remember { MutableInteractionSource() }
+                Button(
+                    onClick = onGrantClick,
+                    interactionSource = grantInteraction,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .bouncyPressScale(grantInteraction, pressedScale = 0.92f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("banner_grant_storage_button")
+                ) {
+                    Text(stringResource(R.string.banner_grant_short))
+                }
             }
         }
     }

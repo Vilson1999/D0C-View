@@ -100,6 +100,8 @@ android {
         "/META-INF/com/**",
         "/META-INF/maven/**",
         "/META-INF/proguard/**",
+        "/META-INF/androidx.*",
+        "/META-INF/kotlinx*",
         "**/*.kotlin_builtins",
         "**/*.version",
         "kotlin-tooling-metadata.json",
@@ -109,7 +111,11 @@ android {
         "/META-INF/INDEX.LIST",
         "/META-INF/DEPENDENCIES",
         "/META-INF/*.txt",
-        "/META-INF/version-control-info.textproto"
+        "/META-INF/version-control-info.textproto",
+        "/*.proto",
+        "/**/*.proto",
+        "/com/google/api/**",
+        "/google/**"
       )
     }
   }
@@ -153,7 +159,7 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
@@ -181,8 +187,10 @@ dependencies {
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
-  implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.mlkit.text.recognition)
+  // implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.mlkit.text.recognition) {
+    exclude(group = "androidx.appcompat")
+  }
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

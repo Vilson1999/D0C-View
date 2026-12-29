@@ -4,6 +4,7 @@ import com.example.data.ChartSeries
 import com.example.data.DocAlignment
 import com.example.data.DocumentCacheManager
 import com.example.data.DocumentScanner
+import com.example.data.DocumentSearchEngine
 import com.example.data.DocumentTextExtractor
 import com.example.data.ExcelCell
 import com.example.data.ExcelRow
@@ -3066,5 +3067,64 @@ class ExampleUnitTest {
         assertFalse(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.EXCEL))
         assertFalse(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.PPT))
         assertFalse(ReaderSelectionPolicy.isTextSelectionEnabled(DocType.TEXT))
+    }
+
+    @Test
+    fun documentSearchEngine_handlesEmptyMultiMatchAndSnippets() {
+        assertEquals(0, DocumentSearchEngine.countOccurrences("Hello world", ""))
+        assertEquals(0, DocumentSearchEngine.countOccurrences("Hello world", "   "))
+        assertEquals(3, DocumentSearchEngine.countOccurrences("Alpha alpha ALPHA beta", "alpha"))
+        assertEquals(listOf(0, 6, 12), DocumentSearchEngine.findMatchIndices("Alpha alpha ALPHA beta", "alpha"))
+
+        val longText = "0123456789".repeat(6) + "TARGET" + "abcdefghij".repeat(6)
+        val idx = longText.indexOf("TARGET")
+        val snippet = DocumentSearchEngine.buildSnippet(longText, idx, "TARGET".length)
+        assertTrue(snippet.startsWith("…"))
+        assertTrue(snippet.endsWith("…"))
+        assertTrue(snippet.contains("TARGET"))
+
+        val highlighted = DocumentSearchEngine.highlightText("Find this WORD here and word again", "word")
+        assertEquals(2, highlighted.spanStyles.size)
+    }
+
+    @Test
+    fun documentSearchEngine_searchesWordSlidesExcelAndPlainText() {
+        val wordPages = listOf(
+            WordPage(1, listOf(WordBlock("Intro section about budgets"))),
+            WordPage(2, listOf(WordBlock("Final budget summary and Budget notes")))
+        )
+        val wordMatches = DocumentSearchEngine.findMatchesInWord(wordPages, "budget")
+        assertEquals(3, wordMatches.size)
+        assertEquals(0, wordMatches[0].pageIndex)
+        assertEquals(1, wordMatches[1].pageIndex)
+        assertEquals("Page", wordMatches[0].unitLabel)
+
+        val slides = listOf(
+            SlidePage(1, title = "Roadmap", bodyLines = listOf("Q1 launch"), notes = "Mention revenue goal"),
+            SlidePage(2, title = "Revenue", bodyLines = listOf("Projected growth"), notes = "")
+        )
+        assertEquals(2, DocumentSearchEngine.findMatchesInSlides(slides, "revenue", includeNotes = true).size)
+        assertEquals(1, DocumentSearchEngine.findMatchesInSlides(slides, "revenue", includeNotes = false).size)
+
+        val workbook = ExcelWorkbook(
+            sheets = listOf(
+                ExcelSheet(name = "Summary", rows = listOf(ExcelRow(1, listOf(ExcelCell(0, "Item"), ExcelCell(1, "Total"))))),
+                ExcelSheet(name = "Details", rows = listOf(ExcelRow(1, listOf(ExcelCell(0, "Laptop"), ExcelCell(1, "1200")))))
+            )
+        )
+        val excelMatches = DocumentSearchEngine.findMatchesInWorkbook(workbook, "laptop")
+        assertEquals(1, excelMatches.size)
+        assertEquals(1, excelMatches[0].sheetIndex)
+        assertEquals(0, excelMatches[0].rowIndex)
+        assertEquals("Details", excelMatches[0].unitLabel)
+
+        val plainMatches = DocumentSearchEngine.findMatchesInPlainText(
+            listOf(listOf("line one", "alpha token"), listOf("nothing here", "ALPHA again")),
+            "alpha"
+        )
+        assertEquals(2, plainMatches.size)
+        assertEquals(0, plainMatches[0].pageIndex)
+        assertEquals(1, plainMatches[0].rowIndex)
+        assertEquals(1, plainMatches[1].pageIndex)
     }
 }

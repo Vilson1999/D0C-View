@@ -35,6 +35,23 @@ object PdfPageTextReader {
         }.getOrNull()
     }
 
+    /**
+     * Releases the cached ML Kit recognizer to free native memory when the app goes idle or trims memory.
+     */
+    fun releaseRecognizer() {
+        val toClose = cachedRecognizer ?: return
+        if (recognizerMutex.tryLock()) {
+            try {
+                if (cachedRecognizer === toClose) {
+                    cachedRecognizer = null
+                    runCatching { toClose.close() }
+                }
+            } finally {
+                recognizerMutex.unlock()
+            }
+        }
+    }
+
     suspend fun readPageText(
         session: PdfDocumentSession,
         pageIndex: Int,
@@ -207,7 +224,7 @@ object PdfPageTextReader {
                     .addOnCanceledListener {
                         if (cont.isActive) cont.resume(null)
                     }
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 if (cont.isActive) cont.resume(null)
             }
         }

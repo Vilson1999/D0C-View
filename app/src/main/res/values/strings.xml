@@ -39,4 +39,19 @@
     <string name="cd_show_password">Show password</string>
     <string name="cd_hide_password">Hide password</string>
     <string name="cd_locked_document">Password protected document</string>
+    <string name="action_find_in_document">Find in document</string>
+    <string name="find_placeholder">Find in document…</string>
+    <string name="find_no_matches">No matches</string>
+    <string name="find_prev_match">Previous match</string>
+    <string name="find_next_match">Next match</string>
+    <string name="find_close">Close find</string>
+    <string name="go_to_page_title">Go to page</string>
+    <string name="go_to_slide_title">Go to slide</string>
+    <string name="go_to_page_input_label">Page number (1–%1$d)</string>
+    <string name="go_to_slide_input_label">Slide number (1–%1$d)</string>
+    <string name="go_to_page_action">Jump</string>
+    <string name="cd_jump_to_page">Tap to jump to a page</string>
+    <string name="banner_grant_storage_subtitle">Grant All Files access, or pick a folder safely in Settings</string>
+    <string name="banner_choose_folder">Folders</string>
+    <string name="banner_grant_short">Grant</string>
 </resources>

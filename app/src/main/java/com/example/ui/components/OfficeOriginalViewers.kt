@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DocAlignment
+import com.example.data.DocumentSearchEngine
 import com.example.data.DocumentTextExtractor
 import com.example.data.ExcelWorkbook
 import com.example.data.OfficeChart
@@ -802,7 +803,10 @@ fun OfficeOriginalExcelContent(
     highlightHeaderRow: Boolean = true,
     alternateRowShading: Boolean = true,
     enableTextSelection: Boolean = false,
-    onFeedbackMessage: (String) -> Unit = {}
+    onFeedbackMessage: (String) -> Unit = {},
+    searchQuery: String = "",
+    targetSheetIndex: Int = -1,
+    targetSheetNonce: Int = 0
 ) {
     val animationsEnabled = LocalAnimationsEnabled.current
     var selectedSheetIdx by remember(workbook) { mutableIntStateOf(0) }
@@ -823,6 +827,18 @@ fun OfficeOriginalExcelContent(
     val rowHeaderWidth = 38.dp
     val maxSheetWidthDp = if (layout.isLandscape) 940.dp else 660.dp
     val sheetAspect = (layout.widthPt / layout.heightPt.coerceAtLeast(1f)).coerceIn(0.60f, 1.85f)
+
+    LaunchedEffect(targetSheetNonce, targetSheetIndex) {
+        if (targetSheetNonce > 0 && targetSheetIndex in workbook.sheets.indices) {
+            selectedSheetIdx = targetSheetIndex
+            val gridItemIndex = if (workbook.sheets.size > 1) 2 else 1
+            if (animationsEnabled) {
+                listState.animateScrollToItem(gridItemIndex)
+            } else {
+                listState.scrollToItem(gridItemIndex)
+            }
+        }
+    }
 
     LaunchedEffect(safeIndex, animationsEnabled) {
         if (workbook.sheets.size > 1) {
@@ -1087,8 +1103,11 @@ fun OfficeOriginalExcelContent(
                                                     contentAlignment = Alignment.CenterStart
                                                 ) {
                                                     if (cell != null && cell.text.isNotEmpty()) {
+                                                        val renderedCell = remember(cell.text, searchQuery) {
+                                                            DocumentSearchEngine.highlightText(cell.text, searchQuery)
+                                                        }
                                                         Text(
-                                                            text = cell.text,
+                                                            text = renderedCell,
                                                             fontSize = cellFont.sp,
                                                             fontWeight = if (cell.isBold || (highlightHeaderRow && row.isHeaderLikely)) {
                                                                 FontWeight.Bold

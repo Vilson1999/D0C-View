@@ -744,7 +744,7 @@ class DocumentParser(private val context: Context) {
                 docType = DocType.PDF,
                 isIncorrectPassword = password.isNotEmpty()
             )
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             runCatching { pfd.close() }
             null
         }

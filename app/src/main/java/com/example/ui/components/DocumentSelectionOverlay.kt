@@ -337,7 +337,9 @@ fun PdfPageTextSelectionLayer(
                                             selEnd = nearest
                                         }
                                     }
-                                } catch (_: Throwable) {
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
                                     onFeedbackMessage(noTextMsg)
                                 } finally {
                                     isScanning = false
